@@ -55,3 +55,26 @@ export function packageSound(kind) {
     // Audio availability does not affect the order or parcel state.
   }
 }
+
+export function scratchSound() {
+  try {
+    context ??= new AudioContext();
+    if (context.state === 'suspended') void context.resume().catch(() => {});
+    const rate = context.sampleRate;
+    const buffer = context.createBuffer(1, Math.round(rate * .07), rate);
+    const samples = buffer.getChannelData(0);
+    let previous = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const noise = Math.random() * 2 - 1;
+      const envelope = Math.sin(Math.PI * i / samples.length) ** 2;
+      samples[i] = (noise - previous * .68) * envelope * (.075 + .02 * Math.sin(i / 19));
+      previous = noise;
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.start();
+  } catch {
+    // The scratch mask remains usable without sound.
+  }
+}

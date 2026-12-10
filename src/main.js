@@ -1,13 +1,16 @@
 import './style.css';
-import { advance, balanceCents, money, newRun, playtime, press, SAVE_MS } from './run.js';
+import { advance, balanceCents, DAY_MS, earn, money, newRun, playtime, press, SAVE_MS } from './run.js';
 import { saveStore, SLOT_COUNT, SLOT_PREFIX } from './storage.js';
-import { mechanicalClick, packageSound } from './audio.js';
+import { mechanicalClick, packageSound, scratchSound } from './audio.js';
 import { createRoom } from './room.js';
 import { collectDelivery, deliveryProduct, openDelivery, placeOrder } from './shop.js';
 import { buyBusiness } from './business.js';
 import { populatePacket } from './packet-view.js';
 import { createPhone } from './phone.js';
 import { spriteImage } from './sprites.js';
+import { createScratchView } from './scratch-view.js';
+import { commitScratch } from './tickets.js';
+import { toMicros } from './currency.js';
 
 const app = document.querySelector('#app');
 const slots = document.querySelector('#slots');
@@ -26,7 +29,9 @@ const phoneButton = document.querySelector('#phone-button');
 const packetButton = document.querySelector('#packet-button');
 const settingsStatus = document.querySelector('#settings-status');
 
-const dialogs = [settings, phoneDialog, delivery, packet];
+const ticketsButton = document.querySelector('#tickets-button');
+const scratchDialog = document.querySelector('#scratch');
+const dialogs = [settings, phoneDialog, delivery, packet, scratchDialog];
 const button = document.querySelector('#room-button');
 const error = document.querySelector('#save-error');
 const confirm = document.querySelector('#confirm');
@@ -62,6 +67,21 @@ const phone = createPhone(phoneDialog, phoneButton, {
   }
 });
 
+const scratch = createScratchView(scratchDialog, {
+  getRun: () => active?.run,
+  canScratch: () => Boolean(active?.run.days && !suspended && !document.hidden && scratchDialog.open),
+  save(id, cells, paused) {
+    const credit = (run, cents) => earn(run, toMicros(cents));
+    if (!transact(run => commitScratch(run, id, cells, credit), showError, paused)) return null;
+    return active.run.tickets.find(ticket => ticket.id === id);
+  },
+  sound: scratchSound
+});
+
+ticketsButton.addEventListener('click', () => {
+  if (checkTime() && active.run.tickets.some(ticket => ticket.received)) scratch.open();
+});
+
 function showError(message = '') {
   error.textContent = message;
   error.hidden = !message;
@@ -81,6 +101,7 @@ function view(name) {
   phoneButton.hidden = button.hidden;
   deliveryButton.hidden = button.hidden || !active?.run.deliveries.length;
   packetButton.hidden = button.hidden || !active?.run.packetOwned;
+  ticketsButton.hidden = button.hidden || !active?.run.tickets.some(ticket => ticket.received);
   document.querySelector('#room').setAttribute('aria-label', name === 'play' ?
     `${active.run.days} days, ${money(balanceCents(active.run))}` : 'Chamber');
 }
@@ -137,22 +158,24 @@ function renderSlots() {
 
 function save(run = active.run) {
   try {
-    store().write(active.slot, run);
+    active.raw = store().write(active.slot, run, active.raw);
     lastSavedPlaytime = run.playMs;
     showError();
     return true;
-  } catch {
-    showError('Save failed. Check that browser storage is available.');
+  } catch (failure) {
+    showError(failure.message === 'Save changed in another tab' ? 'This slot changed in another tab.' : 'Save failed. Check that browser storage is available.');
     return false;
   }
 }
 
 function updateDisplay() {
-  const { days, upgradeLevel, packetOwned, deliveries } = active.run;
+  const { days, upgradeLevel, packetOwned, deliveries, phaseMs, tickets } = active.run;
   const cents = balanceCents(active.run);
-  room?.show(days, cents, upgradeLevel, packetOwned, deliveries, phoneLifted);
+  room?.show(days, cents, upgradeLevel, packetOwned, deliveries, phoneLifted, tickets.some(ticket => ticket.received));
+  room?.outside(phaseMs);
   const playing = app.dataset.view === 'play' && room;
   packetButton.hidden = !playing || !packetOwned;
+  ticketsButton.hidden = !playing || !tickets.some(ticket => ticket.received);
   deliveryButton.hidden = !playing || !deliveries.length;
   deliveryButton.setAttribute('aria-label', deliveries.length > 1 ? 'Packages' : 'Package');
   document.querySelector('#room').setAttribute('aria-label', `${days} days, ${money(cents)}`);
@@ -163,10 +186,10 @@ function openSlot(slot) {
   if (active) return;
   showError();
   try {
-    const existing = store().read(slot);
-    const run = existing ?? newRun();
-    if (!existing) store().write(slot, run);
-    active = { slot, run };
+    const existing = store().snapshot(slot);
+    const run = existing.run ?? newRun();
+    const raw = existing.run ? existing.raw : store().write(slot, run, existing.raw);
+    active = { slot, run, raw };
   } catch {
     showError('Could not open this save slot.');
     renderSlots();
@@ -205,7 +228,9 @@ function sample() {
   if (elapsed < 0 || elapsed > 1000) return;
   const days = active.run.days;
   const cents = balanceCents(active.run);
+  if (scratchDialog.open && active.run.days === 1 && active.run.remainder + elapsed >= DAY_MS) scratch.flush(true);
   advance(active.run, elapsed);
+  room?.outside(active.run.phaseMs);
   if (active.run.days !== days || balanceCents(active.run) !== cents) updateDisplay();
   if (!active.run.days) finish();
   else if (active.run.days !== days || active.run.playMs - lastSavedPlaytime >= SAVE_MS) {
@@ -230,6 +255,7 @@ function resumeClock() {
 }
 
 function pauseClock() {
+  scratch.flush(true);
   sample();
   stopClock();
   if (active) save();
@@ -240,7 +266,8 @@ function goToMenu() {
   active = null;
   room?.resetButton();
   view('menu');
-  room?.show(1000, 0);
+  room?.show(1000, 0n);
+  room?.outside(0);
   renderSlots();
   slots.querySelector('button')?.focus();
 }
@@ -252,13 +279,10 @@ function checkTime() {
 }
 
 button.addEventListener('click', () => {
-  if (dialogs.some(dialog => dialog.open) || !checkTime()) return;
+  if (dialogs.some(dialog => dialog.open) || !transact(run => { press(run); return true; }, showError)) return;
   mechanicalClick();
   room.depress();
-  press(active.run);
-  updateDisplay();
-  if (active.run.days) save();
-  else finish();
+  if (!active.run.days) finish();
 });
 
 function notice(element, message = '') {
@@ -272,8 +296,8 @@ function openPacket() {
   packet.showModal();
 }
 
-function transact(operation, reportError) {
-  if (!checkTime()) return false;
+function transact(operation, reportError, paused = false) {
+  if (paused ? !active?.run.days : !checkTime()) return false;
   const run = structuredClone(active.run);
   if (!operation(run)) return false;
   if (!save(run)) {
@@ -290,7 +314,7 @@ function showParcel(opening) {
   const item = deliveryProduct(order);
   delivery.querySelector('#delivery-title').textContent = item.name;
   notice(parcelStatus);
-  collectButton.textContent = order.type === 'upgrade' ? 'Install upgrade' : 'Collect packet';
+  collectButton.textContent = order.type === 'upgrade' ? 'Install upgrade' : order.type === 'ticket' ? 'Collect ticket' : 'Collect packet';
   collectButton.disabled = opening;
   const opened = spriteImage('parcel:4', 'parcel-box');
   const product = spriteImage(item.art, 'parcel-product');
@@ -333,8 +357,17 @@ deliveryButton.addEventListener('click', () => {
 });
 collectButton.addEventListener('click', () => {
   if (collectButton.disabled || !delivery.open) return;
+  const type = active?.run.deliveries[0]?.type;
   if (transact(collectDelivery, message => notice(parcelStatus, message))) {
     delivery.close();
+    if (type === 'upgrade') {
+      room.install();
+      packageSound('thud');
+    }
+    if (type === 'ticket' && deliveryButton.hidden) {
+      ticketsButton.focus();
+      return;
+    }
     if (!deliveryButton.hidden) deliveryButton.focus();
     else if (!packetButton.hidden) packetButton.focus();
     else phoneButton.focus();
@@ -351,8 +384,12 @@ phoneButton.addEventListener('click', () => {
 });
 packetButton.addEventListener('click', openPacket);
 dialogs.forEach(dialog => dialog.addEventListener('click', event => {
-  if (event.target.closest('[data-close]')) dialog.close();
+  if (event.target.closest('[data-close]')) {
+    if (dialog === scratchDialog) scratch.flush();
+    dialog.close();
+  }
 }));
+scratchDialog.addEventListener('cancel', () => scratch.flush());
 packet.addEventListener('close', () => {
   if (!packet.open) {
     packet.replaceChildren();

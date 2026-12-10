@@ -2,6 +2,8 @@ import { balanceCents, money } from './run.js';
 import { BUSINESSES, costAt, incomeAt, MAX_BUSINESS_LEVEL, passiveRate, RATE_SCALE } from './business.js';
 import { PACKET, UPGRADES } from './shop.js';
 import { spriteImage } from './sprites.js';
+import { appendOdds } from './scratch-view.js';
+import { TICKETS } from './tickets.js';
 
 const APPS = [
   { id: 'buy-it', name: 'Buy It', render: renderShop },
@@ -35,7 +37,10 @@ function element(tag, className, text) {
 function action(label, handler, price) {
   const button = element('button', 'phone-action', label);
   button.type = 'button';
-  if (price !== undefined) button.dataset.cost = price;
+  if (price !== undefined) {
+    button.dataset.cost = price;
+    button.dataset.label = label;
+  }
   button.addEventListener('click', handler);
   return button;
 }
@@ -58,23 +63,67 @@ function productCard(item) {
   return { card, body };
 }
 
-function renderShop(content, run, actions) {
-  content.append(heading('Buy It', 'buy-it'));
-  const offers = [
-    { type: 'packet', item: PACKET },
-    { type: 'upgrade', item: UPGRADES[run.upgradeLevel] }
-  ];
-  for (const { type, item } of offers) {
-    if (!item) continue;
-    const { card, body } = productCard(item);
-    body.append(element('p', 'listing-price', money(item.price)), element('p', 'listing-copy', item.description));
-    if (type === 'upgrade') body.append(element('p', 'listing-rate', money(run.payout) + ' to ' + money(item.payout) + ' per press'));
-    const ordered = run.deliveries.some(delivery => delivery.type === type);
-    if (ordered || (type === 'packet' && run.packetOwned)) {
-      body.append(element('p', 'listing-state', ordered ? 'Delivered · On desk' : 'Collected'));
-    } else {
-      body.append(action('Order · ' + money(item.price), () => actions.order(type, run.upgradeLevel), item.price));
+const SHOP_TABS = ['Button Upgrades', 'Scratch-Offs', 'Packs'];
+
+function offer(body, run, type, index, item, actions) {
+  const ordered = run.deliveries.some(delivery => delivery.type === type && (
+    type === 'packet' || (type === 'upgrade' ? delivery.level === index : delivery.kind === index)
+  ));
+  const installed = type === 'upgrade' && run.upgradeLevel > index;
+  const collected = type === 'packet' && run.packetOwned;
+  const locked = type === 'upgrade' && run.upgradeLevel < index;
+  const message = installed ? 'Installed' : collected ? 'Collected' :
+    ordered && type !== 'ticket' ? 'Ordered · On desk' : locked ? 'Previous upgrade required' : '';
+  if (message) {
+    body.append(element('p', 'listing-state', message));
+    if (locked) {
+      const button = action('Locked', () => {});
+      button.disabled = true;
+      body.append(button);
     }
+    return;
+  }
+  body.append(action('Order · ' + money(item.price), () => actions.order(type, index), item.price));
+  if (ordered) body.append(element('p', 'listing-state', 'Orders on desk'));
+}
+
+function renderShop(content, run, actions, tab, chooseTab) {
+  const header = heading('Buy It', 'buy-it');
+  const tabs = element('div', 'shop-tabs');
+  tabs.setAttribute('role', 'group');
+  tabs.setAttribute('aria-label', 'Buy It categories');
+  for (const [index, label] of SHOP_TABS.entries()) {
+    const button = action(label, () => chooseTab(index));
+    button.setAttribute('aria-pressed', String(index === tab));
+    tabs.append(button);
+  }
+  header.append(tabs);
+  content.append(header);
+  if (tab === 2) {
+    const soon = element('div', 'stocks-screen');
+    soon.append(spriteImage('foil'), element('h3', 'pixel-text', 'Coming Soon'));
+    content.append(soon);
+    return;
+  }
+
+  const offers = tab === 0 ? [{ type: 'packet', index: 0, item: PACKET },
+    ...UPGRADES.map((item, index) => ({ type: 'upgrade', index, item }))] :
+    TICKETS.map((item, index) => ({ type: 'ticket', index, item }));
+  for (const { type, index, item } of offers) {
+    const { card, body } = productCard(item);
+    body.append(element('p', 'listing-price', money(item.price)));
+    if (type === 'ticket') {
+      body.append(element('p', 'listing-rate', 'Top prize ' + money(item.max)),
+        element('p', 'listing-copy', 'Match three symbols.'));
+      appendOdds(body, item);
+    } else {
+      body.append(element('p', 'listing-copy', item.description));
+    }
+    if (type === 'upgrade') {
+      const before = index ? UPGRADES[index - 1].payout : 1;
+      body.append(element('p', 'listing-rate', money(before) + ' → ' + money(item.payout) + ' per press'));
+    }
+    offer(body, run, type, index, item, actions);
     content.append(card);
   }
 }
@@ -82,14 +131,13 @@ function renderShop(content, run, actions) {
 function renderBusinesses(content, run, actions) {
   content.append(heading('Side Hustle', 'side-hustle', incomeText(passiveRate(run)) + ' total'));
   BUSINESSES.forEach((business, index) => {
-    if (!run.businessUnlocked[index]) return;
     const level = run.businessLevels[index];
     const { card, body } = productCard({ ...business, art: 'business:' + business.art });
     const current = incomeAt(business, level);
-    body.append(element('p', 'listing-state', level ? 'Owned · Level ' + level : 'Available · Level 0'));
+    body.append(element('p', 'listing-state', level ? 'Owned · Level ' + level : 'Unowned · Level 0'));
     body.append(element('p', 'listing-rate', incomeText(current) + ' current'));
     if (level === MAX_BUSINESS_LEVEL) {
-      body.append(element('p', 'listing-copy', 'Maximum level'));
+      body.append(element('p', 'listing-copy', 'Maximum level reached'));
     } else {
       const next = incomeAt(business, level + 1);
       const cost = costAt(business, level);
@@ -118,7 +166,8 @@ export function createPhone(dialog, deskButton, actions) {
   let currentApp;
   let animation;
   let closing = false;
-  let lastListedBusinesses;
+  let tab = 0;
+  let lastBalance;
 
   function message(text = '', ordered = false) {
     status.hidden = !text;
@@ -137,19 +186,32 @@ export function createPhone(dialog, deskButton, actions) {
       ':' + String(minutes % 60).padStart(2, '0');
     if (clock.textContent !== time) clock.textContent = time;
     if (!currentApp) return;
-    const listed = run.businessUnlocked.join(',');
-    if (force || (currentApp.id === 'side-hustle' && listed !== lastListedBusinesses)) {
+    if (force) {
       const scroll = content.scrollTop;
       content.replaceChildren();
-      currentApp.render(content, run, actions);
+      currentApp.render(content, run, actions, tab, index => {
+        if (tab === index) return;
+        tab = index;
+        message();
+        content.scrollTop = 0;
+        refresh(actions.getRun(), true);
+        content.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+      });
       content.scrollTop = scroll;
-      lastListedBusinesses = listed;
+      lastBalance = undefined;
     }
     const balance = balanceCents(run);
+    if (balance === lastBalance) return;
+    lastBalance = balance;
     const wallet = content.querySelector('.wallet');
     if (wallet && wallet.textContent !== money(balance)) wallet.textContent = money(balance);
     for (const button of content.querySelectorAll('[data-cost]')) {
-      button.disabled = balance < Number(button.dataset.cost);
+      const disabled = balance < BigInt(button.dataset.cost);
+      if (button.disabled !== disabled || !button.dataset.initialized) {
+        button.disabled = disabled;
+        button.textContent = disabled ? 'Insufficient funds' : button.dataset.label;
+        button.dataset.initialized = 'true';
+      }
     }
   }
 
@@ -163,6 +225,7 @@ export function createPhone(dialog, deskButton, actions) {
     for (const app of APPS) {
       const launch = action(app.name, () => {
         currentApp = app;
+        tab = 0;
         content.dataset.screen = app.id;
         message();
         content.scrollTop = 0;

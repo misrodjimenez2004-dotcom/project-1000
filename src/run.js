@@ -1,23 +1,25 @@
 import { START_PAYOUT } from './shop.js';
-import { ACCRUAL_SCALE, BUSINESSES, MICRO_PER_CENT, passiveRate, revealBusinesses } from './business.js';
+import { ACCRUAL_SCALE, BUSINESSES, passiveRate } from './business.js';
+
+import { MICRO_PER_CENT, toMicros } from './currency.js';
+export { money } from './currency.js';
 
 export const DAY_MS = 60_000;
 export const SAVE_MS = 5_000;
 
 export function newRun() {
   return {
-    balance: 0, lifetime: 0, incomeRemainder: 0, days: 1000, remainder: 0, playMs: 0,
+    balance: 0n, lifetime: 0n, incomeRemainder: 0, days: 1000, remainder: 0, playMs: 0, phaseMs: 0,
     packetOwned: false, upgradeLevel: 0, payout: START_PAYOUT, deliveries: [],
     businessLevels: BUSINESSES.map(() => 0),
-    businessUnlocked: BUSINESSES.map((_, index) => !index)
+    tickets: [], nextTicketId: 1
   };
 }
 
-function earn(run, amount) {
+export function earn(run, amount) {
   if (!amount) return;
   run.balance += amount;
   run.lifetime += amount;
-  revealBusinesses(run);
 }
 
 export function advance(run, elapsed) {
@@ -28,6 +30,7 @@ export function advance(run, elapsed) {
   run.days -= Math.floor(total / DAY_MS);
   run.remainder = run.days ? total % DAY_MS : 0;
   run.playMs += active;
+  run.phaseMs = (run.phaseMs + active) % DAY_MS;
 
   const rate = passiveRate(run);
   if (rate) {
@@ -35,24 +38,20 @@ export function advance(run, elapsed) {
     const earned = BigInt(rate) * BigInt(elapsedUs) + BigInt(run.incomeRemainder);
     const scale = BigInt(ACCRUAL_SCALE);
     run.incomeRemainder = Number(earned % scale);
-    earn(run, Number(earned / scale));
+    earn(run, earned / scale);
   }
   return run;
 }
 
 export function press(run) {
   if (!run.days) return;
-  earn(run, run.payout * MICRO_PER_CENT);
+  earn(run, toMicros(run.payout));
   run.days -= 1;
   if (!run.days) run.remainder = 0;
 }
 
 export function balanceCents(run) {
-  return Math.floor(run.balance / MICRO_PER_CENT);
-}
-
-export function money(cents) {
-  return '$' + Math.floor(cents / 100).toLocaleString('en-US') + '.' + String(cents % 100).padStart(2, '0');
+  return run.balance / MICRO_PER_CENT;
 }
 
 export function playtime(ms) {

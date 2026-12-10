@@ -10,8 +10,15 @@ const browser = await chromium.launch({
 const base = process.env.TEST_URL || 'http://127.0.0.1:3000/';
 const key = slot => 'project1000:v1:slot:' + slot;
 const read = (page, slot = 1) => page.evaluate(saveKey => JSON.parse(localStorage.getItem(saveKey)), key(slot));
-const run = async (page, slot = 1) => (await read(page, slot))?.run;
-const seed = (page, value, slot = 1, version = 3) => page.evaluate(([saveKey, state, version]) => {
+const run = async (page, slot = 1) => {
+  const value = (await read(page, slot))?.run;
+  return value && { ...value, balance: Number(value.balance), lifetime: Number(value.lifetime) };
+};
+const seed = (page, value, slot = 1, version = 4) => page.evaluate(([saveKey, state, version]) => {
+  if (version === 4) {
+    state.balance = String(state.balance);
+    state.lifetime = String(state.lifetime);
+  }
   localStorage.setItem(saveKey, JSON.stringify({ version, run: state }));
 }, [key(slot), value, version]);
 const slot = (page, index = 1) => page.locator('.slot').nth(index - 1);
@@ -60,7 +67,7 @@ try {
   await desktop.clock.install();
   assert.equal(await desktop.getByRole('button', { name: 'New run' }).count(), 3);
   await start(desktop);
-  assert.deepEqual(await run(desktop), newRun());
+  assert.deepEqual(await run(desktop), { ...newRun(), balance: 0, lifetime: 0 });
   const centerPixel = () => canvas(desktop).evaluate(surface =>
     Array.from(surface.getContext('2d').getImageData(240, 271, 1, 1).data));
   const released = await centerPixel();
@@ -95,7 +102,7 @@ try {
   assert.equal(first.days, 720);
   near(first.remainder, old.remainder);
   near(first.playMs, old.playMs);
-  assert.equal((await read(desktop, 2)).version, 3);
+  assert.equal((await read(desktop, 2)).version, 4);
   await start(desktop, 3);
   assert.equal(await button(desktop, 'Read Information Packet').count(), 1);
   await red(desktop).click();
@@ -146,15 +153,21 @@ try {
   await mobile.getByRole('heading', { name: 'Coming Soon' }).waitFor();
   await home(mobile);
   await openApp(mobile, 'Side Hustle');
-  assert.equal(await mobile.locator('.phone-card').count(), 1);
-  assert.ok(await button(mobile, /Purchase/).isDisabled());
+  assert.equal(await mobile.locator('.phone-card').count(), 8);
+  assert.equal(await mobile.getByRole('button', { name: 'Insufficient funds' }).count(), 8);
   await home(mobile);
   await openApp(mobile, 'Buy It');
-  assert.equal(await mobile.locator('.phone-card').count(), 2);
+  assert.equal(await mobile.locator('.phone-card').count(), 25);
   assert.equal(await mobile.getByText(/nuclear catastrophe/).count(), 0);
-  assert.equal(await mobile.getByText('Improved Contact').count(), 0);
-  assert.ok((await mobile.getByRole('button', { name: /Order ·/ }).all()).length === 2);
-  for (const order of await mobile.getByRole('button', { name: /Order ·/ }).all()) assert.ok(await order.isDisabled());
+  assert.equal(await mobile.getByText('Improved Contact').count(), 1);
+  assert.equal(await mobile.getByText('Previous upgrade required').count(), 23);
+  assert.equal(await mobile.getByRole('button', { name: 'Insufficient funds' }).count(), 2);
+  assert.equal(await mobile.locator('.product-sprite').evaluateAll(images => new Set(images.map(image => image.src)).size), 25);
+  await button(mobile, 'Packs').tap();
+  await mobile.getByRole('heading', { name: 'Coming Soon' }).waitFor();
+  await button(mobile, 'Scratch-Offs').tap();
+  assert.equal(await mobile.locator('.phone-card').count(), 6);
+  assert.equal(await mobile.getByText('Doomsday Millions').count(), 1);
   await closePhone(mobile);
 
   const touch = await red(mobile).boundingBox();
@@ -180,10 +193,10 @@ try {
   const packetOrder = mobile.locator('.phone-card').filter({ hasText: 'Information Packet' });
   const upgradeOrder = mobile.locator('.phone-card').filter({ hasText: 'Copper Wiring' });
   await packetOrder.getByRole('button', { name: /Order/ }).tap();
-  await packetOrder.getByText('Delivered · On desk').waitFor();
+  await packetOrder.getByText('Ordered · On desk').waitFor();
   assert.equal(await packetOrder.getByRole('button').count(), 0);
   await upgradeOrder.getByRole('button', { name: /Order/ }).tap();
-  await upgradeOrder.getByText('Delivered · On desk').waitFor();
+  await upgradeOrder.getByText('Ordered · On desk').waitFor();
   assert.equal(await upgradeOrder.getByRole('button').count(), 0);
   const ordered = await run(mobile);
   assert.equal(ordered.balance, afterHold.balance - 200_000);
@@ -226,14 +239,13 @@ try {
   await saveExit(mobile);
 
   const funded = { ...newRun(), balance: 4_000_000, lifetime: 4_000_000 };
-  funded.businessUnlocked[1] = true;
   await seed(desktop, funded, 2);
   await reload(desktop);
   await start(desktop, 2);
   await openPhone(desktop);
   await openApp(desktop, 'Side Hustle');
-  assert.equal(await desktop.locator('.phone-card').count(), 2);
-  assert.equal(await desktop.getByText('Vending Machine').count(), 0);
+  assert.equal(await desktop.locator('.phone-card').count(), 8);
+  assert.equal(await desktop.getByText('Vending Machine').count(), 1);
   await button(desktop, 'Purchase · $1.00').click();
   assert.equal((await run(desktop, 2)).businessLevels[0], 1);
   assert.equal((await run(desktop, 2)).balance, 3_000_000);
@@ -273,7 +285,6 @@ try {
   assert.equal((await run(desktop, 2)).businessLevels[0], 2);
 
   const fullList = { ...newRun(), balance: 600_000_000_000, lifetime: 600_000_000_000 };
-  fullList.businessUnlocked.fill(true);
   fullList.businessLevels[0] = 10;
   await seed(mobile, fullList, 3);
   await reload(mobile);
@@ -282,7 +293,7 @@ try {
   await openApp(mobile, 'Side Hustle');
   assert.deepEqual(await mobile.locator('.phone-card h3').allTextContents(), BUSINESSES.map(business => business.name));
   assert.equal(await mobile.locator('.product-sprite').evaluateAll(images => new Set(images.map(image => image.src)).size), 8);
-  assert.ok(await mobile.getByText('Maximum level').isVisible());
+  assert.ok(await mobile.getByText('Maximum level reached').isVisible());
   const content = mobile.locator('#phone-content');
   assert.ok(await content.evaluate(node => node.scrollHeight > node.clientHeight));
   const finalBusiness = mobile.locator('.phone-card').last();
@@ -312,8 +323,124 @@ try {
     assert.equal((await run(desktop)).upgradeLevel, 0);
     await button(desktop, /Return to menu/).click();
   }
+  const ticketContext = await browser.newContext({
+    viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true
+  });
+  const ticketPage = await ticketContext.newPage();
+  watch(ticketPage);
+  // Exercise the paid order path with a deterministic winning draw.
+  await ticketPage.addInitScript(() => {
+    const original = Crypto.prototype.getRandomValues;
+    Crypto.prototype.getRandomValues = function (values) {
+      if (values instanceof Uint32Array && values.length === 1) { values[0] = 9_999; return values; }
+      return original.call(this, values);
+    };
+  });
+  await load(ticketPage);
+  const funds = { ...newRun(), balance: 5_000_000, lifetime: 5_000_000 };
+  await seed(ticketPage, funds);
+  await reload(ticketPage);
+  await start(ticketPage);
+  const cityPixel = () => canvas(ticketPage).evaluate(element =>
+    [...element.getContext('2d').getImageData(94, 150, 1, 1).data]);
+  const morning = await cityPixel();
+  await ticketPage.clock.install();
+  await openPhone(ticketPage);
+  await openApp(ticketPage, 'Buy It');
+  await ticketPage.clock.runFor(32_000);
+  assert.notDeepEqual(await cityPixel(), morning, 'the city moves while the phone is open');
+  assert.equal((await run(ticketPage)).days, 1000);
+  await button(ticketPage, 'Scratch-Offs').tap();
+  const lucky = ticketPage.locator('.phone-card').filter({ hasText: 'Lucky Penny' });
+  await lucky.getByText('Prizes & odds').tap();
+  assert.ok(await lucky.getByText('0.15%').isVisible());
+  await lucky.getByRole('button', { name: 'Order · $0.50' }).tap();
+  const paid = await run(ticketPage);
+  assert.equal(paid.balance, 4_500_000);
+  assert.equal(paid.tickets[0].prize, 1000);
+  assert.equal(paid.tickets[0].received, false);
+  await closePhone(ticketPage);
+  await reload(ticketPage);
+  await start(ticketPage);
+  await button(ticketPage, 'Package').tap();
+  await button(ticketPage, 'Collect ticket').tap();
+  await button(ticketPage, 'Ticket holder').tap();
+  await button(ticketPage, /Lucky Penny/).tap();
+  await screenshot(ticketPage, 'scratch');
+  const coat = ticketPage.locator('.scratch-coat');
+  const touchClient = await ticketContext.newCDPSession(ticketPage);
+  const drawStroke = async (x1, y1, x2, y2) => {
+    const bounds = await coat.boundingBox();
+    const point = (x, y) => [{ x: Math.round(bounds.x + x / 336 * bounds.width), y: Math.round(bounds.y + y / 80 * bounds.height) }];
+    await touchClient.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(x1, y1) });
+    await touchClient.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(x2, y2) });
+    await touchClient.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await drawStroke(26, 25, 85, 25);
+  const partial = await run(ticketPage);
+  assert.match(partial.tickets[0].mask, /[1-9a-f]/);
+  assert.equal(partial.tickets[0].complete, false);
+  const scratchAlpha = () => coat.evaluate(node => [
+    node.getContext('2d').getImageData(35, 25, 1, 1).data[3],
+    node.getContext('2d').getImageData(155, 24, 1, 1).data[3]
+  ]);
+  assert.deepEqual(await scratchAlpha(), [0, 255]);
+  await button(ticketPage, 'Close tickets').tap();
+  await reload(ticketPage);
+  await start(ticketPage);
+  await button(ticketPage, 'Ticket holder').tap();
+  await button(ticketPage, /Lucky Penny/).tap();
+  assert.deepEqual(await scratchAlpha(), [0, 255]);
+  assert.equal((await run(ticketPage)).tickets[0].mask, partial.tickets[0].mask);
+  for (const x of [12, 124]) {
+    for (const y of [21, 36, 51, 64]) await drawStroke(x + 7, y, x + 81, y);
+  }
+  // Exercise mouse dragging on the same compositing layer as touch.
+  const box = await coat.boundingBox();
+  for (const y of [21, 36, 51, 64]) {
+    const row = box.y + y / 80 * box.height;
+    await ticketPage.mouse.move(box.x + 243 / 336 * box.width, row);
+    await ticketPage.mouse.down();
+    await ticketPage.mouse.move(box.x + 317 / 336 * box.width, row, { steps: 3 });
+    await ticketPage.mouse.up();
+  }
+  await ticketPage.getByText(/\$10\.00 credited/).waitFor();
+  const won = await run(ticketPage);
+  assert.equal(won.balance, 14_500_000);
+  assert.equal(won.tickets[0].claimed, true);
+  await drawStroke(15, 27, 97, 27);
+  await button(ticketPage, 'Close tickets').tap();
+  await reload(ticketPage);
+  await start(ticketPage);
+  await button(ticketPage, 'Ticket holder').tap();
+  await button(ticketPage, /Lucky Penny/).tap();
+  assert.equal((await run(ticketPage)).balance, won.balance);
+  assert.equal((await run(ticketPage)).tickets[0].prize, won.tickets[0].prize);
+  assert.deepEqual(await scratchAlpha(), [0, 0]);
   assert.deepEqual(errors, []);
-  console.log('Phase 3 desktop and mobile gameplay checks passed.');
+  const perf = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await load(perf);
+  await start(perf);
+  const throttle = await perf.context().newCDPSession(perf);
+  await throttle.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  const stats = await perf.evaluate(() => new Promise(resolve => {
+    const frames = [];
+    const start = performance.now();
+    let last = start;
+    function frame(now) {
+      frames.push(now - last);
+      last = now;
+      if (now - start < 2500) requestAnimationFrame(frame);
+      else {
+        frames.sort((a, b) => a - b);
+        resolve({ frames: frames.length, p95: Math.round(frames[Math.floor(frames.length * .95)]) });
+      }
+    }
+    requestAnimationFrame(frame);
+  }));
+  assert.ok(stats.frames > 35, 'room animation keeps updating under CPU throttling');
+  console.log(`Mobile Chromium 4× CPU throttle: ${stats.frames} frames in 2.5 seconds, p95 ${stats.p95} ms.`);
+  console.log('Phase 4 desktop and mobile gameplay checks passed.');
 } finally {
   await browser.close();
 }

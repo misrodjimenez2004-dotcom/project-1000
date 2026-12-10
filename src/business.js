@@ -1,3 +1,5 @@
+import { toMicros } from './currency.js';
+
 export const BUSINESSES = [
   { name: 'Lemonade Stand', price: 100, income: 1_000, art: 'lemonade' },
   { name: 'Gumball Machine', price: 500, income: 5_000, art: 'gumball' },
@@ -9,7 +11,6 @@ export const BUSINESSES = [
   { name: 'Corporation', price: 35_000_000, income: 650_000_000, art: 'corporation' }
 ];
 
-export const MICRO_PER_CENT = 10_000;
 export const MAX_BUSINESS_LEVEL = 10;
 const costGrowth = { numerator: 9n, denominator: 5n };
 const incomeGrowth = { numerator: 3, denominator: 2 };
@@ -35,17 +36,11 @@ export function passiveRate(run) {
   return BUSINESSES.reduce((total, business, index) => total + incomeAt(business, run.businessLevels[index]), 0);
 }
 
-export function revealBusinesses(run) {
-  BUSINESSES.forEach((business, index) => {
-    if (run.lifetime >= business.price * MICRO_PER_CENT / 2) run.businessUnlocked[index] = true;
-  });
-}
-
 export function buyBusiness(run, index, expectedLevel) {
   const business = BUSINESSES[index];
   const level = run.businessLevels[index];
-  if (!run.days || !business || !run.businessUnlocked[index] || level !== expectedLevel || level >= MAX_BUSINESS_LEVEL) return false;
-  const cost = costAt(business, level) * MICRO_PER_CENT;
+  if (!run.days || !business || level !== expectedLevel || level >= MAX_BUSINESS_LEVEL) return false;
+  const cost = toMicros(costAt(business, level));
   if (run.balance < cost) return false;
   run.balance -= cost;
   run.businessLevels[index] += 1;
