@@ -1,14 +1,25 @@
 import './style.css';
 import { advance, money, newRun, playtime, press, SAVE_MS } from './run.js';
-import { saveStore, SLOT_COUNT } from './storage.js';
+import { saveStore, SLOT_COUNT, SLOT_PREFIX } from './storage.js';
 import { mechanicalClick } from './audio.js';
 import { createRoom } from './room.js';
+import { buyPacket, buyUpgrade } from './shop.js';
+import { populatePacket, renderShop } from './shop-view.js';
 
 const app = document.querySelector('#app');
 const slots = document.querySelector('#slots');
 const menu = document.querySelector('#menu');
 const ending = document.querySelector('#ending');
-const exit = document.querySelector('#save-exit');
+const settings = document.querySelector('#settings');
+const shop = document.querySelector('#shop');
+const packet = document.querySelector('#packet');
+const settingsButton = document.querySelector('#settings-button');
+const shopButton = document.querySelector('#shop-button');
+const packetButton = document.querySelector('#packet-button');
+const settingsStatus = document.querySelector('#settings-status');
+const shopStatus = document.querySelector('#shop-status');
+
+const dialogs = [settings, shop, packet];
 const button = document.querySelector('#room-button');
 const error = document.querySelector('#save-error');
 const confirm = document.querySelector('#confirm');
@@ -31,8 +42,12 @@ function view(name) {
   app.dataset.view = name;
   menu.hidden = name !== 'menu';
   ending.hidden = name !== 'ending';
-  exit.hidden = name !== 'play';
-  button.hidden = name !== 'play' || !room;
+  const playing = name === 'play';
+  if (!playing) dialogs.forEach(dialog => { if (dialog.open) dialog.close(); });
+  settingsButton.hidden = !playing;
+  button.hidden = !playing || !room;
+  shopButton.hidden = button.hidden;
+  packetButton.hidden = button.hidden || !active?.run.packetOwned;
   document.querySelector('#room').setAttribute('aria-label', name === 'play' ?
     `${active.run.days} days, ${money(active.run.cents)}` : 'Chamber');
 }
@@ -100,8 +115,9 @@ function save() {
 }
 
 function updateDisplay() {
-  const { days, cents } = active.run;
-  room?.show(days, cents);
+  const { days, cents, upgradeLevel, packetOwned } = active.run;
+  room?.show(days, cents, upgradeLevel, packetOwned);
+  packetButton.hidden = app.dataset.view !== 'play' || !room || !packetOwned;
   document.querySelector('#room').setAttribute('aria-label', `${days} days, ${money(cents)}`);
 }
 
@@ -190,10 +206,14 @@ function goToMenu() {
   slots.querySelector('button')?.focus();
 }
 
-button.addEventListener('click', () => {
-  if (!active?.run.days || document.hidden || suspended) return;
+function checkTime() {
+  if (!active?.run.days || document.hidden || suspended) return false;
   sample();
-  if (!active.run.days) return;
+  return active.run.days > 0;
+}
+
+button.addEventListener('click', () => {
+  if (dialogs.some(dialog => dialog.open) || !checkTime()) return;
   mechanicalClick();
   room.depress();
   press(active.run);
@@ -202,9 +222,83 @@ button.addEventListener('click', () => {
   else finish();
 });
 
-exit.addEventListener('click', () => {
-  sample();
+function notice(element, message = '') {
+  element.textContent = message;
+  element.hidden = !message;
+}
+
+function openPacket() {
+  if (!checkTime() || !active.run.packetOwned || packet.open) return;
+  if (shop.open) shop.close();
+  populatePacket(packet);
+  packet.showModal();
+}
+
+function purchase(operation, expectedLevel) {
+  if (!checkTime() || !operation(active.run, expectedLevel)) return;
+  const saved = save();
+  updateDisplay();
+  refreshShop();
+  shop.querySelector('[aria-pressed="true"]')?.focus();
+  notice(shopStatus, saved ? 'Purchased' : error.textContent);
+}
+
+function refreshShop() {
+  renderShop(shop, active.run, {
+    read: openPacket,
+    buyPacket: () => purchase(buyPacket),
+    buyUpgrade: level => purchase(buyUpgrade, level)
+  });
+}
+
+settingsButton.addEventListener('click', () => {
+  if (!checkTime() || settings.open) return;
+  notice(settingsStatus);
+  settings.showModal();
+});
+shopButton.addEventListener('click', () => {
+  if (!checkTime() || shop.open) return;
+  shop.dataset.category = 'information';
+  notice(shopStatus);
+  refreshShop();
+  shop.showModal();
+});
+packetButton.addEventListener('click', openPacket);
+
+shop.querySelectorAll('[data-category]').forEach(tab => tab.addEventListener('click', () => {
+  if (!checkTime()) return;
+  shop.dataset.category = tab.dataset.category;
+  notice(shopStatus);
+  refreshShop();
+}));
+dialogs.forEach(dialog => dialog.addEventListener('click', event => {
+  if (event.target.closest('[data-close]')) dialog.close();
+}));
+packet.addEventListener('close', () => {
+  if (!packet.open) {
+    packet.replaceChildren();
+    if (app.dataset.view === 'play' && !dialogs.some(dialog => dialog.open)) packetButton.focus();
+  }
+});
+
+document.querySelector('#save-game').addEventListener('click', () => {
+  if (checkTime()) notice(settingsStatus, save() ? 'Game saved' : error.textContent);
+});
+document.querySelector('#save-exit').addEventListener('click', () => {
+  if (!checkTime()) return;
   if (save()) goToMenu();
+  else notice(settingsStatus, error.textContent);
+});
+
+for (const eventName of ['contextmenu', 'dragstart', 'selectstart']) {
+  app.addEventListener(eventName, event => {
+    if (app.dataset.view === 'menu' ||
+      event.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    event.preventDefault();
+  });
+}
+button.addEventListener('keydown', event => {
+  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
 });
 returnMenu.addEventListener('click', () => {
   if (save()) goToMenu();
@@ -227,8 +321,8 @@ window.addEventListener('pageshow', () => { suspended = false; resumeClock(); })
 document.addEventListener('freeze', () => { suspended = true; pauseClock(); });
 document.addEventListener('resume', () => { suspended = false; resumeClock(); });
 window.addEventListener('storage', event => {
-  if (event.key !== null && !event.key.startsWith('project1000:v1:slot:')) return;
-  if (active && (event.key === null || event.key === 'project1000:v1:slot:' + active.slot)) {
+  if (event.key !== null && !event.key.startsWith(SLOT_PREFIX)) return;
+  if (active && (event.key === null || event.key === SLOT_PREFIX + active.slot)) {
     goToMenu();
     showError('This slot changed in another tab.');
   } else if (!active) renderSlots();
@@ -241,3 +335,10 @@ createRoom(document.querySelector('#room'), scene => {
   view(app.dataset.view);
   resumeClock();
 });
+
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(error => {
+    console.warn('Service worker registration failed', error);
+  });
+}

@@ -1,8 +1,10 @@
+import { START_PAYOUT } from './shop.js';
+
 export const DAY_MS = 60_000;
 export const SAVE_MS = 5_000;
 
 export function newRun() {
-  return { cents: 0, days: 1000, remainder: 0, playMs: 0 };
+  return { cents: 0, days: 1000, remainder: 0, playMs: 0, packetOwned: false, upgradeLevel: 0, payout: START_PAYOUT };
 }
 
 export function advance(run, elapsed) {
@@ -17,13 +19,13 @@ export function advance(run, elapsed) {
 
 export function press(run) {
   if (!run.days) return;
-  run.cents += 1;
+  run.cents += run.payout;
   run.days -= 1;
   if (!run.days) run.remainder = 0;
 }
 
 export function money(cents) {
-  return '$' + Math.floor(cents / 100) + '.' + String(cents % 100).padStart(2, '0');
+  return '$' + Math.floor(cents / 100).toLocaleString('en-US') + '.' + String(cents % 100).padStart(2, '0');
 }
 
 export function playtime(ms) {

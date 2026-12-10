@@ -1,8 +1,12 @@
 import Phaser from 'phaser';
-import { drawButton, drawDigits, drawRoom, WIDTH, HEIGHT } from './art.js';
+import { drawButton, drawDeskProps, drawDigits, drawRoom, drawRoomExtensions, WIDTH, HEIGHT } from './art.js';
 import { money } from './run.js';
 
 export function createRoom(parent, ready) {
+  const extensions = drawRoomExtensions();
+  const world = parent.parentElement;
+  world.style.setProperty('--ceiling-art', `url(${extensions.ceiling})`);
+  world.style.setProperty('--desk-art', `url(${extensions.desk})`);
   class Room extends Phaser.Scene {
     create() {
       const room = this.textures.createCanvas('chamber', WIDTH, HEIGHT);
@@ -16,6 +20,8 @@ export function createRoom(parent, ready) {
         texture.refresh();
       }
 
+      this.props = this.textures.createCanvas('props', WIDTH, HEIGHT);
+      this.add.image(0, 0, 'props').setOrigin(0);
       this.button = this.add.image(175, 260, 'button-up').setOrigin(0);
       this.display = this.textures.createCanvas('displays', WIDTH, HEIGHT);
       this.add.image(0, 0, 'displays').setOrigin(0);
@@ -23,7 +29,14 @@ export function createRoom(parent, ready) {
       ready(this);
     }
 
-    show(days, cents) {
+    show(days, cents, level = 0, packet = false) {
+      if (this.level !== level || this.packet !== packet) {
+        this.level = level;
+        this.packet = packet;
+        this.props.context.clearRect(0, 0, WIDTH, HEIGHT);
+        drawDeskProps(this.props.context, level, packet);
+        this.props.refresh();
+      }
       if (days === this.days && cents === this.cents) return;
       this.days = days;
       this.cents = cents;
@@ -39,7 +52,9 @@ export function createRoom(parent, ready) {
       ctx.save();
       ctx.shadowColor = '#4d9d55';
       ctx.shadowBlur = 7;
-      drawDigits(ctx, amount, 240, 181, .87, '#9bcf83', '#193020', (amount.length * 21 - 12) * .87);
+      const units = [...amount].reduce((length, char) => length + (char === '.' || char === ',' ? 9 : 21), -5);
+      const scale = Math.min(.87, 112 / units);
+      drawDigits(ctx, amount, 240, 193 - 13.5 * scale, scale, '#9bcf83', '#193020', units * scale);
       ctx.restore();
       this.display.refresh();
     }
@@ -64,6 +79,7 @@ export function createRoom(parent, ready) {
     backgroundColor: '#171314',
     pixelArt: true,
     banner: false,
+    input: { keyboard: false, mouse: false, touch: false, gamepad: false },
     audio: { noAudio: true },
     scene: Room
   });

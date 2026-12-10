@@ -1,6 +1,6 @@
 # Project 1000
 
-Phase 1 is a browser game with a Phaser 3 room, original procedural pixel art, and three local save slots.
+Project 1000 is an installable browser game with a Phaser 3 room, original procedural pixel art, and three local save slots.
 
 ## Development
 
@@ -17,14 +17,17 @@ Run `npm run build` to produce a static build in `dist/`.
 
 Run `npm test` for run state and storage tests. With the dev server running, run `npm run test:browser` for desktop Chromium and mobile touch emulation. The browser suite uses `/usr/bin/chromium` by default. Set `CHROMIUM_PATH` for another installation or `TEST_URL` for another server.
 
+To check service-worker installation, offline loading, and update behavior, build the application, start `node test/preview.js` in one terminal, and run `TEST_URL=http://127.0.0.1:3001/ TEST_UPDATE=1 node test/pwa.js` in another. Restart the preview server before repeating the update test.
+
 ## Code layout
 
 - `src/run.js` owns the run state, integer currency, and elapsed time calculations.
-- `src/storage.js` owns the versioned local save format and independent slots.
+- `src/storage.js` owns the versioned local save format, migration, and independent slots.
+- `src/shop.js` defines purchases and progression. `src/shop-view.js` renders the catalog and purchased document.
 - `src/main.js` coordinates the menu, lifecycle, active run, and autosaving.
 - `src/room.js`, `src/art.js`, and `src/audio.js` handle the room, displays, button animation, and sound.
 
-Saves belong to the current browser profile and site origin. Clearing site data removes them.
+Saves belong to the current browser profile and site origin. Clearing site data removes them. Service-worker updates replace the cached application shell independently of save data.
 
 ## Cloudflare Workers
 

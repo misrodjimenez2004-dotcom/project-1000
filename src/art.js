@@ -241,8 +241,9 @@ export function drawDigits(ctx, value, x, y, scale, color, ghost, width) {
     g: [[2, 11.5], [11, 11.5], [13, 13.5], [11, 15.5], [2, 15.5], [0, 13.5]]
   };
   for (const digit of value) {
-    if (digit === '.') {
+    if (digit === '.' || digit === ',') {
       rect(1, 23, 4, 4, color);
+      if (digit === ',') rect(0, 27, 3, 3, color);
       ctx.translate(9, 0);
       continue;
     }
@@ -251,4 +252,81 @@ export function drawDigits(ctx, value, x, y, scale, color, ghost, width) {
     ctx.translate(21, 0);
   }
   ctx.restore();
+}
+
+export function drawDeskProps(ctx, level, packetOwned) {
+  const { rect, poly, light, fastener } = painter(ctx);
+
+  poly([[328, 317], [341, 284], [378, 284], [384, 289], [393, 289], [412, 320], [331, 322]], '#201717');
+  poly([[331, 315], [343, 282], [376, 282], [381, 287], [392, 287], [406, 315]], '#756049');
+  poly([[334, 313], [344, 286], [390, 289], [402, 313]], '#50493b');
+  poly([[335, 314], [349, 293], [391, 293], [403, 315]], '#847151');
+  poly([[346, 308], [355, 297], [381, 297], [388, 308]], '#b2a17d');
+  rect(355, 301, 24, 1, '#514536');
+  rect(352, 304, 29, 1, '#514536');
+  rect(334, 316, 72, 2, '#3e3129');
+  fastener(343, 309);
+  fastener(394, 309);
+
+  if (packetOwned) {
+    poly([[69, 321], [87, 289], [138, 287], [154, 319]], '#261a17');
+    poly([[73, 316], [88, 290], [136, 288], [150, 315]], '#aa9676');
+    poly([[78, 312], [90, 290], [135, 290], [146, 312]], '#dbbf93');
+    rect(95, 294, 26, 3, '#873f32');
+    rect(91, 301, 41, 1, '#837057');
+    rect(88, 304, 48, 1, '#837057');
+    rect(85, 307, 28, 1, '#837057');
+  }
+
+  if (!level) return;
+  const metal = ['#b06d41', '#bd9b63', '#c0b1a1', '#cfac54'][Math.floor((level - 1) / 3)];
+  poly([[174, 297], [169, 302], [166, 313], [169, 314], [173, 303], [178, 298]], metal);
+  poly([[305, 296], [311, 301], [314, 313], [311, 314], [308, 302], [302, 298]], metal);
+  rect(189, 322, 102, 3, '#21191a');
+  for (let i = 0; i < level; i++) {
+    const x = 191 + i * 8;
+    rect(x, 322, 5, 2, metal);
+  }
+  if (level >= 4) {
+    const lamp = level >= 10 ? '#a5e9b5' : level >= 7 ? '#ffe088' : '#ffa56c';
+    light(240, 324, 21, lamp + '22');
+    rect(235, 324, 10, 2, lamp);
+  }
+}
+
+export function drawRoomExtensions() {
+  const tile = document.createElement('canvas');
+  tile.width = 480;
+  tile.height = 240;
+  const ctx = tile.getContext('2d');
+  const { rect, shade, fastener } = painter(ctx);
+  const result = {};
+  for (const section of ['ceiling', 'desk']) {
+    const ceiling = section === 'ceiling';
+    shade(0, 0, 480, 240, ceiling ? '#0b0a0b' : '#151012', ceiling ? '#1b1617' : '#0b0a0b');
+    for (let y = ceiling ? 23 : 17; y < 235; y += ceiling ? 55 : 51) {
+      rect(0, y, 480, 3, '#0c0a0b');
+      rect(0, y + 3, 480, 1, '#3c3029');
+      [16, 464].forEach(x => fastener(x, y + 9));
+    }
+    for (let i = 0; i < 3500; i++) {
+      const x = ((i * 1719809) ^ (i * 73)) % 480;
+      const y = ((i * 70249) ^ (i * 491)) % 240;
+      rect(x, y, 1, 1, i % 2 ? '#89725f18' : '#09070956');
+    }
+    if (ceiling) {
+      rect(199, 206, 82, 34, '#100d0e');
+      rect(207, 206, 66, 2, '#43332c');
+      rect(207, 214, 2, 26, '#392925');
+      rect(268, 214, 3, 26, '#0b0a0b');
+    }
+    const vignette = ctx.createLinearGradient(0, 0, 480, 0);
+    vignette.addColorStop(0, '#08090acd');
+    vignette.addColorStop(.32, 'transparent');
+    vignette.addColorStop(.68, 'transparent');
+    vignette.addColorStop(1, '#08090acd');
+    rect(0, 0, 480, 240, vignette);
+    result[section] = tile.toDataURL();
+  }
+  return result;
 }
