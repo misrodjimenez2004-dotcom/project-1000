@@ -494,7 +494,6 @@ dialog p { font-size: 13px; line-height: 1.5; color: #c3b3a8; }
   #phone-message.order-confirmed { animation: none; }
 }
 
-#tickets-button { left: 28%; top: 85.8%; width: 13%; height: 10%; }
 .phone-content .app-heading {
   position: sticky;
   z-index: 2;
@@ -515,28 +514,20 @@ dialog p { font-size: 13px; line-height: 1.5; color: #c3b3a8; }
 .ticket-odds dl { margin: 5px 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; }
 .ticket-odds dd { margin: 0; }
 .scratch { width: min(560px, calc(100% - 24px)); }
-.ticket-list { display: grid; gap: 8px; margin-top: 10px; }
-.ticket-list-item {
-  display: grid; grid-template-columns: 68px 1fr; align-items: center; gap: 3px 10px;
-  text-align: left; background: #33251e; border: 1px solid #795746; color: #f0ddc1; padding: 6px; cursor: pointer;
-  touch-action: manipulation;
-}
-.ticket-list-item img { width: 68px; grid-row: span 2; }
-.ticket-list-item small { color: #c9b599; }
 .scratch-ticket {
   margin-top: 10px;
   border: 2px solid var(--ticket-accent);
   box-shadow: inset 0 0 0 2px #141217, 2px 3px 0 #0e0d13;
   background: repeating-linear-gradient(125deg, #1114 0 2px, #fff1 2px 3px, transparent 3px 7px), var(--ticket-color);
 }
-.scratch-banner { position: relative; overflow: hidden; aspect-ratio: 3.15; }
+.scratch-banner { position: relative; overflow: hidden; aspect-ratio: 2.75; }
 .scratch-banner img {
-  width: 112%;
+  width: 107%;
   height: auto;
   position: absolute;
   top: 0;
-  left: -6%;
-  transform: translateY(-16%);
+  left: -3.5%;
+  transform: translateY(-8%);
 }
 .scratch-ticket .scratch-rules {
   margin: 0;
@@ -565,5 +556,98 @@ dialog p { font-size: 13px; line-height: 1.5; color: #c3b3a8; }
 /* Each object keeps a separate touch target on the desk. */
 #delivery-button { left: 23.2%; top: 69.5%; width: 13%; height: 10%; }
 #packet-button { left: 20.8%; top: 79%; width: 16%; height: 10%; }
-#tickets-button { left: 28%; top: 86.5%; width: 12%; height: 9%; }
 #phone-button { left: 77.6%; top: 76.7%; width: 15%; height: 13%; }
+
+#studio, #front {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: #07080d;
+  color: #eedbc1;
+}
+#studio { place-items: center; background: #000; }
+#studio span {
+  display: block;
+  font: clamp(17px, 6vw, 37px) 'Chamber Pixel', monospace;
+  color: #e3d6c3;
+  animation: studio-card 2.5s ease-in-out both;
+}
+@keyframes studio-card { 0%, 100% { opacity: 0; } 26%, 66% { opacity: 1; } }
+#title-art {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+#front::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(#04040c69, transparent 58%, #07070dcf);
+}
+.title-ui {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: max(8vh, env(safe-area-inset-top)) 10px max(7vh, env(safe-area-inset-bottom));
+  height: 100%;
+}
+.title-ui h1 {
+  margin: 0;
+  font: clamp(32px, 9vw, 97px)/1 'Chamber Pixel', monospace;
+  letter-spacing: .04em;
+  text-shadow: 0 4px #4a2c32, 0 7px #151019;
+}
+.title-ui > p { margin: 8px 0 0; font-size: clamp(12px, 3.4vw, 16px); }
+.title-actions { display: grid; width: min(235px, 78vw); gap: 11px; margin-top: auto; }
+.title-actions .control {
+  min-height: 48px;
+  border: 2px solid #b9866c;
+  background: linear-gradient(#493138, #241e29);
+  box-shadow: 0 3px #0c0b0f, inset 0 1px #e6af8159;
+  font: 17px 'Chamber Pixel', monospace;
+  color: #ffe4c7;
+  touch-action: manipulation;
+}
+.title-actions .control:hover { background: #54343b; }
+.title-back { margin: 0 0 12px; }
+#audio-settings { background: #1c1820; }
+.audio-slider { display: grid; gap: 5px; margin: 16px 0; }
+.audio-slider input { width: 100%; accent-color: #d98b6d; }
+.scratch-board { aspect-ratio: 336/146; }
+.scratch-board .scratch-coat, .scratch-board .scratch-dust { image-rendering: auto; }
+.scratch-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.ticket-odds dt { display: flex; align-items: center; gap: 6px; min-height: 23px; }
+.ticket-odds dt canvas { width: 23px; height: 23px; image-rendering: pixelated; }
+#phone-button { left: 77.9%; top: 76.2%; width: 14%; height: 13%; }
+.market { --phone-accent: #a3c8e2; }
+.market-company { display: flex; gap: 8px; align-items: center; color: var(--stock-accent); }
+.market-company img { width: 65px; }
+.market-company h3 { margin: 0; font-size: 14px; }
+.market-company p { margin: 5px 0 0; color: #c8d4db; font-size: 12px; }
+.market-company-list, .market-shortcuts, .market-actions { display: grid; gap: 5px; grid-template-columns: repeat(4,minmax(0,1fr)); }
+.market-actions { grid-template-columns: repeat(2,minmax(0,1fr)); padding-bottom: 4px; }
+.market-company-list .phone-action, .market-shortcuts .phone-action, .market-actions .phone-action { text-align: center; padding-inline: 2px; }
+.market-company-list [aria-pressed=true] { color: #0d1824; background: #a3c8e2; }
+.market-chart { display: block; width: 100%; height: auto; margin: 10px 0; image-rendering: auto; border: 1px solid #5c7689; }
+.market-data { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px; }
+.market-data div { padding: 5px; background: #131d2a; border: 1px solid #3f5262; overflow-wrap: anywhere; }
+.market-data dt, .market-trade label { color: #c2d2dc; font-size: 12px; }
+.market-data dd { margin: 3px 0 0; color: #9ad7a8; font-size: 14px; font-weight: bold; }
+.market-data dd[data-loss=true], .market-result { color: #f4a097; }
+.market-amount { display: flex; gap: 6px; align-items: center; padding: 4px 7px; background: #131d2a; border: 1px solid #688599; }
+.market-amount input { width: 100%; min-width: 0; border: 0; background: transparent; font: 16px monospace; color: #e8f1e7; min-height: 37px; }
+.market-amount input:focus-visible { outline: 1px solid #a3c8e2; }
+@media (max-height: 440px) {
+  .title-ui { padding-block: max(5vh, env(safe-area-inset-top)) max(4vh, env(safe-area-inset-bottom)); }
+  .title-ui h1 { font-size: clamp(29px, 10vh, 70px); }
+  .title-actions { grid-template-columns: 1fr 1fr; width: min(330px, 84vw); }
+}

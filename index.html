@@ -4,18 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#120f11">
-  <meta name="description" content="Project 1000, an atmospheric pixel-art strategy game.">
+  <meta name="description" content="THE BUTTON, an atmospheric pixel-art strategy game.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Project 1000">
-  <title>Project 1000</title>
+  <meta name="apple-mobile-web-app-title" content="THE BUTTON">
+  <title>THE BUTTON</title>
 </head>
 <body>
-  <div class="shell" id="app" data-view="menu">
+  <section id="front" aria-labelledby="game-title" hidden>
+    <canvas id="title-art" width="640" height="480" aria-hidden="true"></canvas>
+    <div class="title-ui">
+      <h1 id="game-title">THE BUTTON</h1>
+      <p>an incremental game about a button</p>
+      <div class="title-actions">
+        <button class="control" id="start-game" type="button">Play</button>
+        <button class="control" id="title-settings" type="button">Settings</button>
+      </div>
+    </div>
+  </section>
+  <div id="studio" aria-label="TIRANICAL GAMES"><span>TIRANICAL GAMES</span></div>
+  <dialog id="audio-settings" class="game-dialog" aria-labelledby="audio-title">
+    <form method="dialog">
+      <h2 id="audio-title">Audio</h2>
+      <label class="audio-slider">Ambience <input type="range" min="0" max="100" data-audio="ambience"></label>
+      <label class="audio-slider">Sound effects <input type="range" min="0" max="100" data-audio="effects"></label>
+      <button class="control" autofocus>Done</button>
+    </form>
+  </dialog>
+  <div class="shell" id="app" data-view="title" hidden>
     <header class="masthead">
-      <div class="wordmark"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> PROJECT <strong>1000</strong></div>
+      <div class="wordmark"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> THE <strong>BUTTON</strong></div>
     </header>
     <main>
       <section class="stage" aria-label="The room">
@@ -24,15 +44,14 @@
           <button id="room-button" class="room-hit" type="button" aria-label="Red button" hidden></button>
           <button id="phone-button" class="room-hit" type="button" aria-label="Smartphone" hidden></button>
           <button id="delivery-button" class="room-hit" type="button" aria-label="Package" hidden></button>
-          <button id="tickets-button" class="room-hit" type="button" aria-label="Ticket holder" hidden></button>
           <button id="packet-button" class="room-hit" type="button" aria-label="Read Information Packet" hidden></button>
         </div>
         <button id="settings-button" type="button" aria-label="Settings" hidden><span aria-hidden="true"></span></button>
         <span class="stage-corner" aria-hidden="true"></span>
       </section>
       <section id="menu" class="menu" aria-labelledby="title">
-        <h1 id="title">PROJECT<span>1000</span></h1>
-        <div class="slot-heading"><h2>Save slots</h2></div>
+        <h1 id="title">Save slots</h1>
+        <button type="button" class="control title-back" id="return-title">Back to title</button>
         <div id="slots"></div>
       </section>
       <section id="ending" class="ending" aria-labelledby="ending-title" hidden>
@@ -47,6 +66,7 @@
       <h2 id="settings-title">Settings</h2>
       <div class="settings-actions">
         <button type="button" class="control" data-close autofocus>Resume</button>
+        <button type="button" class="control" id="game-audio">Audio</button>
         <button type="button" class="control" id="save-game">Save Game</button>
         <button type="button" class="control" id="save-exit">Save &amp; Exit</button>
       </div>
@@ -76,10 +96,9 @@
     </dialog>
     <dialog id="scratch" class="game-dialog scratch" aria-labelledby="scratch-title">
       <header class="panel-heading">
-        <h2 id="scratch-title">Ticket holder</h2>
+        <h2 id="scratch-title">Scratch-Offs</h2>
         <button type="button" class="control close-panel" data-close aria-label="Close tickets">×</button>
       </header>
-      <div class="ticket-list"></div>
       <section class="ticket-inspection" hidden>
         <div class="scratch-ticket">
           <div class="scratch-banner" aria-hidden="true"></div>
@@ -94,7 +113,11 @@
         <p id="scratch-result" role="status" hidden></p>
         <p id="scratch-status" role="status"></p>
         <div class="scratch-odds"></div>
-        <button type="button" class="control" id="ticket-back">Ticket holder</button>
+        <div class="scratch-actions">
+          <button type="button" class="control" id="ticket-reveal">Accessible Reveal</button>
+          <button type="button" class="control" id="ticket-collect" hidden>Collect</button>
+          <button type="button" class="control" id="scratch-save-exit">Save &amp; Exit</button>
+        </div>
       </section>
     </dialog>
     <dialog id="packet" class="game-dialog notice" aria-labelledby="notice-title"></dialog>

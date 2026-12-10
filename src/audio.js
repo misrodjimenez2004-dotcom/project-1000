@@ -22,7 +22,7 @@ export function mechanicalClick() {
     }
     const source = context.createBufferSource();
     source.buffer = click;
-    source.connect(context.destination);
+    effectOutput(source);
     source.start();
   } catch {
     // Button input remains available on platforms without Web Audio.
@@ -49,7 +49,7 @@ export function packageSound(kind) {
     }
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(context.destination);
+    effectOutput(source);
     source.start(context.currentTime + (opening ? 0 : .11));
   } catch {
     // Audio availability does not affect the order or parcel state.
@@ -72,9 +72,73 @@ export function scratchSound() {
     }
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(context.destination);
+    effectOutput(source);
     source.start();
   } catch {
     // The scratch mask remains usable without sound.
   }
 }
+
+const audioKey = 'the-button:audio';
+const preferences = { ambience: 32, effects: 100 };
+try {
+  const saved = JSON.parse(localStorage.getItem(audioKey));
+  for (const key of Object.keys(preferences)) {
+    if (Number.isInteger(saved?.[key]) && saved[key] >= 0 && saved[key] <= 100) preferences[key] = saved[key];
+  }
+} catch {
+  // Audio preferences are optional when browser storage is unavailable.
+}
+
+let hum;
+let audioGesture = false;
+let titleAudible = false;
+
+function effectOutput(source) {
+  const level = context.createGain();
+  level.gain.value = preferences.effects / 100;
+  source.connect(level);
+  level.connect(context.destination);
+}
+
+export function titleAmbience(audible, gesture = false) {
+  titleAudible = audible;
+  audioGesture ||= gesture;
+  if (!audioGesture) return;
+  try {
+    if (!hum && audible && preferences.ambience) {
+      context ??= new AudioContext();
+      if (context.state === 'suspended') void context.resume().catch(() => {});
+      hum = context.createGain();
+      hum.gain.value = 0;
+      hum.connect(context.destination);
+      for (const [frequency,type, volume] of [[48,'sine',.55],[51,'sine',.36],[97,'triangle',.09],[193,'sine',.033]]) {
+        const oscillator = context.createOscillator();
+        const voice = context.createGain();
+        oscillator.frequency.value = frequency;
+        oscillator.type = type;
+        voice.gain.value = volume;
+        oscillator.connect(voice);
+        voice.connect(hum);
+        oscillator.start();
+      }
+    }
+    if (hum) hum.gain.setTargetAtTime(audible && !document.hidden ? preferences.ambience / 100 * .045 : 0, context.currentTime, .28);
+  } catch {
+    // The title remains usable without audio.
+  }
+}
+
+export function bindAudioSettings(dialog) {
+  for (const input of dialog.querySelectorAll('[data-audio]')) {
+    const channel = input.dataset.audio;
+    input.value = preferences[channel];
+    input.addEventListener('input', () => {
+      preferences[channel] = Number(input.value);
+      try { localStorage.setItem(audioKey, JSON.stringify(preferences)); } catch { /* Optional preference. */ }
+      titleAmbience(titleAudible, true);
+    });
+  }
+}
+
+document.addEventListener('visibilitychange', () => titleAmbience(titleAudible));

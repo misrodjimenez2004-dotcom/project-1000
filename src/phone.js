@@ -3,6 +3,7 @@ import { BUSINESSES, costAt, incomeAt, MAX_BUSINESS_LEVEL, passiveRate, RATE_SCA
 import { PACKET, UPGRADES } from './shop.js';
 import { spriteImage } from './sprites.js';
 import { appendOdds } from './scratch-view.js';
+import { mountMarket } from './market-view.js';
 import { TICKETS } from './tickets.js';
 
 const APPS = [
@@ -83,7 +84,15 @@ function offer(body, run, type, index, item, actions) {
     }
     return;
   }
-  body.append(action('Order · ' + money(item.price), () => actions.order(type, index), item.price));
+  if (type === 'ticket' && run.tickets.length) {
+    const resume = run.tickets[0].kind === index;
+    const button = action(resume ? 'Resume ticket' : 'Ticket in progress', actions.resumeTicket);
+    button.disabled = !resume;
+    body.append(button);
+  } else {
+    const verb = type === 'ticket' ? 'Buy' : 'Order';
+    body.append(action(verb + ' · ' + money(item.price), () => actions.order(type, index), item.price));
+  }
   if (ordered) body.append(element('p', 'listing-state', 'Orders on desk'));
 }
 
@@ -150,11 +159,9 @@ function renderBusinesses(content, run, actions) {
   });
 }
 
-function renderStocks(content) {
-  content.append(heading('Stocks', 'stocks', '', false));
-  const empty = element('div', 'stocks-screen');
-  empty.append(spriteImage('app:stocks'), element('h3', 'pixel-text', 'Coming Soon'));
-  content.append(empty);
+function renderStocks(content, run, actions) {
+  content.append(heading('Stocks', 'stocks'));
+  return mountMarket(content, actions);
 }
 
 export function createPhone(dialog, deskButton, actions) {
@@ -168,6 +175,7 @@ export function createPhone(dialog, deskButton, actions) {
   let closing = false;
   let tab = 0;
   let lastBalance;
+  let refreshApp;
 
   function message(text = '', ordered = false) {
     status.hidden = !text;
@@ -189,7 +197,7 @@ export function createPhone(dialog, deskButton, actions) {
     if (force) {
       const scroll = content.scrollTop;
       content.replaceChildren();
-      currentApp.render(content, run, actions, tab, index => {
+      refreshApp = currentApp.render(content, run, actions, tab, index => {
         if (tab === index) return;
         tab = index;
         message();
@@ -200,11 +208,13 @@ export function createPhone(dialog, deskButton, actions) {
       content.scrollTop = scroll;
       lastBalance = undefined;
     }
+    refreshApp?.(run);
     const balance = balanceCents(run);
     if (balance === lastBalance) return;
     lastBalance = balance;
     const wallet = content.querySelector('.wallet');
-    if (wallet && wallet.textContent !== money(balance)) wallet.textContent = money(balance);
+    const cash = (currentApp.id === 'stocks' ? 'Available cash · ' : '') + money(balance);
+    if (wallet && wallet.textContent !== cash) wallet.textContent = cash;
     for (const button of content.querySelectorAll('[data-cost]')) {
       const disabled = balance < BigInt(button.dataset.cost);
       if (button.disabled !== disabled || !button.dataset.initialized) {
@@ -257,13 +267,21 @@ export function createPhone(dialog, deskButton, actions) {
     });
   }
 
-  function open() {
-    if (dialog.open) return;
-    home();
-    dialog.showModal();
-    actions.lift(true);
-    refresh(actions.getRun());
-    animation = transition(true);
+  function open(shop = false) {
+    if (!dialog.open) {
+      home();
+      dialog.showModal();
+      actions.lift(true);
+      animation = transition(true);
+    }
+    if (shop) {
+      currentApp = APPS[0];
+      tab = 1;
+      content.dataset.screen = currentApp.id;
+      content.scrollTop = 0;
+      message();
+      refresh(actions.getRun(), true);
+    } else refresh(actions.getRun());
   }
 
   function forceClose() {

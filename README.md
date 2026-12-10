@@ -1,6 +1,6 @@
-# Project 1000
+# THE BUTTON
 
-Project 1000 is an installable browser game with a Phaser 3 room, original procedural pixel art, and three local save slots.
+THE BUTTON is an installable browser game with a Phaser 3 room, original procedural pixel art, and three local save slots.
 
 ## Development
 
@@ -27,25 +27,41 @@ To check service-worker installation, offline loading, and update behavior, buil
 - `src/phone.js` renders the phone and its app registry. `src/sprites.js` draws the original app, product, parcel, and business sprites. `src/packet-view.js` renders the purchased document.
 - `src/main.js` coordinates the menu, lifecycle, active run, and autosaving.
 - `src/room.js`, `src/art.js`, `src/city.js`, and `src/machine.js` render the chamber, 60-second natural day cycle, and modular press.
-- `src/tickets.js` defines fixed odds and ticket state. `src/scratch-view.js` renders and records the scratch mask.
-- `src/currency.js` defines exact currency conversions. Version 4 saves serialize BigInt microdollars as decimal strings.
+- `src/tickets.js` defines fixed symbol prizes and ticket state. `src/scratch-view.js` renders and records the scratch mask.
+- `src/market.js` owns stock simulation and settlement. `src/market-view.js` renders the phone market. `src/title-art.js` draws the title chamber.
+- `src/currency.js` defines exact currency conversions. Version 5 saves serialize BigInt microdollars as decimal strings.
 
 Saves belong to the current browser profile and site origin. Clearing site data removes them. Service-worker updates replace the cached application shell independently of save data.
 
 ## Scratch-off odds
 
-Tickets use in-game currency. Each purchase independently selects one of 10,000 equally likely outcomes. Matching three symbols awards the predetermined prize. A losing ticket has at least one different symbol. The odds are fixed and do not depend on the player or run.
+Each in-game purchase makes one independent draw from 10,000 equally likely outcomes. A winning ticket has one triple and three other symbols. A losing ticket has no triples. The prize comes from the matching symbol's row. Drag across at least 55% of each of the six panels or use Accessible Reveal. Collecting or continuing settles the ticket once and removes it.
 
-| Ticket | Price | No prize | Break even | 2× price | 5× price | Top prize and odds |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lucky Penny | $0.50 | 37.65% | 51.00% | 10.00% | 1.20% | $10 · 0.15% |
-| Cash Grab | $3.00 | 38.68% | 50.00% | 10.00% | 1.20% | $100 · 0.12% |
-| Gold Rush | $25.00 | 38.70% | 50.00% | 10.00% | 1.20% | $1,000 · 0.10% |
-| High Voltage | $250.00 | 38.70% | 50.00% | 10.00% | 1.20% | $10,000 · 0.10% |
-| Jackpot Fever | $1,000.00 | 38.72% | 50.00% | 10.00% | 1.20% | $50,000 · 0.08% |
-| Doomsday Millions | $10,000.00 | 38.76% | 50.00% | 10.00% | 1.20% | $1,000,000 · 0.04% |
+| Ticket | Price | Losing | Coin | Clover | Bell | Bolt | Gem | Crown |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lucky Penny | $0.50 | 28.02% | $0.25 · 35.00% | $0.50 · 23.90% | $1 · 9.00% | $2 · 3.50% | $5 · 0.50% | $10 · 0.08% |
+| Cash Grab | $3 | 17.08% | $1 · 35.01% | $3 · 34.83% | $5 · 9.00% | $10 · 3.50% | $25 · 0.50% | $100 · 0.08% |
+| Gold Rush | $25 | 26.12% | $10 · 35.00% | $25 · 25.80% | $50 · 9.00% | $100 · 3.50% | $250 · 0.50% | $1,000 · 0.08% |
+| High Voltage | $250 | 26.12% | $100 · 35.00% | $250 · 25.80% | $500 · 9.00% | $1,000 · 3.50% | $2,500 · 0.50% | $10,000 · 0.08% |
+| Jackpot Fever | $1,000 | 38.42% | $500 · 35.00% | $1,000 · 13.50% | $2,500 · 9.00% | $5,000 · 3.50% | $10,000 · 0.50% | $50,000 · 0.08% |
+| Doomsday Millions | $10,000 | 42.42% | $5,000 · 35.00% | $10,000 · 9.50% | $25,000 · 9.00% | $50,000 · 3.50% | $100,000 · 0.50% | $1,000,000 · 0.08% |
 
-For each row, the sum of the five prizes multiplied by their probabilities is exactly 80% of the purchase price. The tests enumerate all 60,000 outcomes and verify the return with integer arithmetic. The player must uncover at least 55% of each panel to settle a ticket.
+All rows sum to 100%. The exact expected prizes are $0.40, $2.40, $20, $200, $800, and $8,000 respectively, for **80% theoretical return** on each ticket. Tests enumerate all 60,000 draws with integer arithmetic and verify the generated symbols against the credited prizes.
+
+Phase 4 migration preserves each paid unfinished ticket's original prize, existing mask, and purchase. Previously paid tickets are queued for play one at a time. They retain the original three symbols in the top row and add compatible symbols below. A migrated winner's result shows that ticket's original reward and matching symbol after scratching, even if the new legend uses a different price-to-prize schedule. Existing completed tickets were already settled and are removed from the collection.
+
+## Fictional Stocks parameters
+
+A position starts at 1.00× and updates every 650 milliseconds of active gameplay. A triangular random shock, a trend resampled every seven ticks, and mild mean reversion steer the price. Each live tick has an independent crash check. The multiplier uses four decimal places, with a five-basis-point downward drift per tick and 0.8% mean reversion toward 1.00×. Prices can also drift to zero. Quotes use integer basis points. Payouts use BigInt microdollars.
+
+| Company | Volatility | Shock bound per tick | Trend amplitude | Crash chance per tick | Simulated crash by 90 ticks |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Evergreen Energy (EVE) | Low | ±1.15 percentage points | ±0.16 points | 0.13% | 10.82% |
+| Titan Industries (TTN) | Medium | ±2.45 percentage points | ±0.30 points | 0.30% | 23.88% |
+| Nuclear Industries (NUK) | High | ±4.70 percentage points | ±0.49 points | 0.60% | 41.42% |
+| Blackout Technologies (BLK) | Extreme | ±8.20 percentage points | ±0.78 points | 1.10% | 62.38% |
+
+The deterministic simulation uses 5,000 seeds per company. A one-tick exit averaged 99.70%, 99.59%, 99.30%, and 98.84% of the stake. Exiting at the first ±3% move or at 90 ticks averaged 93.36%, 95.53%, 96.85%, and 97.19%. These are balancing checks for those strategies. An immediate 1.00× sale returns exactly the stake.
 
 ## Cloudflare Workers
 

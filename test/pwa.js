@@ -9,11 +9,12 @@ const base = process.env.TEST_URL || 'http://127.0.0.1:3000/';
 const origin = new URL(base).origin;
 
 try {
-  const context = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ isMobile: true, hasTouch: true, reducedMotion:'reduce', viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   await page.goto(base);
   await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
   const manifest = await page.evaluate(async () => (await fetch('/manifest.webmanifest')).json());
+  assert.equal(manifest.name, 'THE BUTTON');
   assert.equal(manifest.display, 'standalone');
   assert.equal(manifest.start_url, '/');
   for (const icon of manifest.icons) {
@@ -28,11 +29,13 @@ try {
   const keys = () => page.evaluate(() => caches.keys());
   const [initialCache] = await keys();
   assert.match(initialCache, /^project1000-shell-/);
+  await page.getByRole('button', { name: 'Play', exact: true }).tap();
   await page.getByRole('button', { name: 'New run' }).first().tap();
   await page.getByRole('button', { name: 'Red button' }).tap();
 
   await context.setOffline(true);
   await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Play', exact:true }).tap();
   await page.getByText(/\$0.01 · 999 days/).waitFor();
   await page.getByRole('button', { name: 'Continue' }).tap();
   await page.getByRole('button', { name: 'Red button' }).tap();
@@ -52,10 +55,12 @@ try {
     }, initialCache);
     await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-test-release'), '2');
+    await page.getByRole('button', { name: 'Play', exact:true }).tap();
     await page.getByText(/\$0.02 · 998 days/).waitFor();
     await context.setOffline(true);
     await page.reload({ waitUntil: 'domcontentloaded' });
     assert.equal(await page.locator('html').getAttribute('data-test-release'), '2');
+    await page.getByRole('button', { name: 'Play', exact:true }).tap();
     await page.getByText(/\$0.02 · 998 days/).waitFor();
   }
   console.log('PWA manifest, icons, offline shell, and save persistence passed.');

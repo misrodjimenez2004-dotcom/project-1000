@@ -56,7 +56,7 @@ export function createRoom(parent, ready) {
       this.ambient.refresh();
     }
 
-    show(days, cents, level = 0, packet = false, deliveries = [], phoneLifted = false, tickets = false) {
+    show(days, cents, level = 0, packet = false, deliveries = [], phoneLifted = false) {
       if (this.level !== level) {
         this.level = level;
         this.machine.context.clearRect(0, 0, WIDTH, HEIGHT);
@@ -65,15 +65,14 @@ export function createRoom(parent, ready) {
       }
       const order = deliveries[0];
       const parcelState = order ? `${order.type}:${order.level}:${order.kind}:${order.opened}:${deliveries.length}` : '';
-      if (this.packet !== packet || this.tickets !== tickets || this.parcelState !== parcelState || this.phoneLifted !== phoneLifted) {
+      if (this.packet !== packet || this.parcelState !== parcelState || this.phoneLifted !== phoneLifted) {
         this.packet = packet;
-        this.tickets = tickets;
         this.parcelState = parcelState;
         this.phoneLifted = phoneLifted;
         const ctx = this.props.context;
         ctx.clearRect(0, 0, WIDTH, HEIGHT);
         ctx.imageSmoothingEnabled = false;
-        drawSmallDeskObjects(ctx, packet, phoneLifted, tickets);
+        drawSmallDeskObjects(ctx, packet, phoneLifted);
         const boxes = Math.min(deliveries.length, 3);
         for (let i = boxes - 1; i >= 0; i--) {
           const x = 78 + i * 6;

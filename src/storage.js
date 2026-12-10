@@ -2,7 +2,9 @@ import { DAY_MS, newRun } from './run.js';
 import { PACKET_PRICE, UPGRADES, payoutAt } from './shop.js';
 import { ACCRUAL_SCALE, BUSINESSES, MAX_BUSINESS_LEVEL } from './business.js';
 import { toMicros } from './currency.js';
-import { MASK_SIZE, qualifies, readMask, TICKETS } from './tickets.js';
+import { legacyTicket, MASK_SIZE, qualifies, readMask, TICKETS, winningSymbol } from './tickets.js';
+
+import { COMPANIES, MARKET_HISTORY, MARKET_TICK, positionValue } from './market.js';
 
 export const SLOT_COUNT = 3;
 export const SLOT_PREFIX = 'project1000:v1:slot:';
@@ -20,38 +22,57 @@ function validInstalled(run) {
 function validTickets(run) {
   if (!Array.isArray(run.tickets) || !integer(run.nextTicketId) || !run.nextTicketId) return false;
   const ids = new Set();
-  return run.tickets.every(ticket => {
+  return run.tickets.every((ticket, index) => {
     if (!ticket || !integer(ticket.id, run.nextTicketId - 1) || !ticket.id || ids.has(ticket.id) ||
       !integer(ticket.kind, TICKETS.length - 1) || !Array.isArray(ticket.symbols) ||
-      ticket.symbols.length !== 3 || !ticket.symbols.every(symbol => integer(symbol, 5)) ||
-      !['received', 'complete', 'claimed'].every(key => typeof ticket[key] === 'boolean') ||
-      typeof ticket.mask !== 'string' || !ticketMask.test(ticket.mask)) return false;
+      ticket.symbols.length !== 6 || !ticket.symbols.every(symbol => integer(symbol, 5)) ||
+      typeof ticket.complete !== 'boolean' || typeof ticket.mask !== 'string' ||
+      !ticketMask.test(ticket.mask) || (index > 0 && !ticket.legacy)) return false;
     ids.add(ticket.id);
-    const match = ticket.symbols.every(symbol => symbol === ticket.symbols[0]);
-    return TICKETS[ticket.kind].prizeTable.some(entry => entry.prize === ticket.prize) &&
-      match === (ticket.prize > 0) && ticket.claimed === (ticket.complete && match) &&
-      (ticket.received || !/[1-9a-f]/.test(ticket.mask)) && ticket.complete === qualifies(readMask(ticket.mask));
+    const match = winningSymbol(ticket.symbols);
+    const expected = ticket.legacy
+      ? (ticket.legacySymbol === match && integer(ticket.prize, TICKETS[ticket.kind].max) ? ticket.prize : -1)
+      : match === null ? 0 : TICKETS[ticket.kind].wins[match].prize;
+    return expected === ticket.prize && (match !== null) === (ticket.prize > 0) &&
+      ticket.complete === qualifies(readMask(ticket.mask));
   });
 }
 
 function validOrders(run) {
   if (!Array.isArray(run.deliveries)) return false;
   const types = new Set();
-  const pending = new Map(run.tickets.filter(ticket => !ticket.received).map(ticket => [ticket.id, ticket]));
   for (const [index, order] of run.deliveries.entries()) {
-    if (!order || typeof order.opened !== 'boolean' || (index && order.opened)) return false;
-    if (order.type === 'ticket') {
-      if (pending.get(order.ticketId)?.kind !== order.kind || !pending.has(order.ticketId)) return false;
-      pending.delete(order.ticketId);
-      continue;
-    }
-    if (types.has(order.type)) return false;
+    if (!order || typeof order.opened !== 'boolean' || (index && order.opened) || types.has(order.type)) return false;
     if (order.type === 'packet') {
       if (run.packetOwned) return false;
     } else if (order.type !== 'upgrade' || order.level !== run.upgradeLevel || !UPGRADES[order.level]) return false;
     types.add(order.type);
   }
-  return !pending.size;
+  return true;
+}
+
+function restorePosition(data, result = false) {
+  if (data === null) return null;
+  if (!data || !integer(data.company, COMPANIES.length - 1) || !decimal(data.invested) ||
+    BigInt(data.invested) < 10_000n || BigInt(data.invested) % 10_000n ||
+    !integer(data.multiplier) || !integer(data.random, 0xffffffff) || !data.random ||
+    !integer(data.ticks) || !Number.isInteger(data.trend) || Math.abs(data.trend) > COMPANIES[data.company].trend ||
+    !Number.isFinite(data.remainder) || data.remainder < 0 || (!result && data.remainder >= MARKET_TICK) ||
+    !Array.isArray(data.history) || !data.history.length || data.history.length > MARKET_HISTORY ||
+    !data.history.every(value => integer(value)) || data.history.at(-1) !== data.multiplier) throw new Error('Unreadable market');
+  const position = { ...data, invested: BigInt(data.invested) };
+  if (!result) {
+    if (!position.multiplier) throw new Error('Unreadable market');
+    return position;
+  }
+  if (!decimal(data.value) || !['sold', 'crash'].includes(data.type) || (data.type === 'crash') !== !data.multiplier ||
+    BigInt(data.value) !== positionValue(position)) throw new Error('Unreadable market result');
+  return { ...position, value: BigInt(data.value) };
+}
+
+function serializePosition(data) {
+  if (!data) return null;
+  return { ...data, invested: String(data.invested), ...(data.value === undefined ? {} : { value: String(data.value) }) };
 }
 
 function validBusinesses(run) {
@@ -73,12 +94,29 @@ function migrate(version, run) {
     migrated.incomeRemainder = run.incomeRemainder;
     migrated.deliveries = run.deliveries;
   }
-  if (version === 4) {
-    if (!decimal(run.balance) || !decimal(run.lifetime) || !phase(run.phaseMs) || !validTickets(run) || !validOrders(run)) throw new Error('Unreadable save');
+  if (version >= 4) {
+    if (!decimal(run.balance) || !decimal(run.lifetime) || !phase(run.phaseMs) ||
+      !Array.isArray(run.tickets) || !Array.isArray(run.deliveries)) throw new Error('Unreadable save');
     const balance = BigInt(run.balance);
     const lifetime = BigInt(run.lifetime);
     if (balance > lifetime) throw new Error('Unreadable save');
-    return { ...run, balance, lifetime };
+    if (version === 4) {
+      if (!integer(run.nextTicketId) || !run.nextTicketId) throw new Error('Unreadable save');
+      const paid = run.tickets.filter(ticket => !ticket.complete && !ticket.claimed);
+      const purchased = new Map(run.deliveries.filter(order => order.type === 'ticket').map((order, index) => [order.ticketId, index]));
+      paid.sort((a,b) => (purchased.get(a.id) ?? -1) - (purchased.get(b.id) ?? -1));
+      migrated.tickets = paid.map(legacyTicket);
+      migrated.nextTicketId = run.nextTicketId;
+      migrated.deliveries = run.deliveries.filter(order => order.type !== 'ticket');
+      migrated.phaseMs = run.phaseMs;
+      if (!validTickets(migrated) || !validOrders(migrated)) throw new Error('Unreadable save');
+      return { ...migrated, balance, lifetime };
+    }
+    if (!validTickets(run) || !validOrders(run)) throw new Error('Unreadable save');
+    const position = restorePosition(run.position);
+    const marketResult = restorePosition(run.marketResult, true);
+    if (position && marketResult) throw new Error('Unreadable market state');
+    return { ...run, balance, lifetime, position, marketResult };
   }
   if (version === 3) {
     if (!integer(run.lifetime) || !integer(run.balance, run.lifetime) || !validOrders(migrated)) throw new Error('Unreadable save');
@@ -99,7 +137,7 @@ export function saveStore(storage) {
     const raw = storage.getItem(key(slot));
     if (raw === null) return { raw, run: null };
     const { version, run } = JSON.parse(raw);
-    if (![1, 2, 3, 4].includes(version) || !run || !integer(run.days, 1000) ||
+    if (![1, 2, 3, 4, 5].includes(version) || !run || !integer(run.days, 1000) ||
       !phase(run.remainder) || !Number.isFinite(run.playMs) || run.playMs < 0) throw new Error('Unreadable save');
     return { raw, run: migrate(version, run) };
   }
@@ -109,7 +147,7 @@ export function saveStore(storage) {
     read(slot) { return snapshot(slot).run; },
     write(slot, run, expected) {
       if (expected !== undefined && storage.getItem(key(slot)) !== expected) throw new Error('Save changed in another tab');
-      const raw = JSON.stringify({ version: 4, run: { ...run, balance: String(run.balance), lifetime: String(run.lifetime) } });
+      const raw = JSON.stringify({ version: 5, run: { ...run, balance: String(run.balance), lifetime: String(run.lifetime), position: serializePosition(run.position), marketResult: serializePosition(run.marketResult) } });
       storage.setItem(key(slot), raw);
       return raw;
     },

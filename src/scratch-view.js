@@ -1,15 +1,17 @@
 import { money } from './currency.js';
 import {
-  GRID_COLUMNS, GRID_ROWS, PANEL_CELLS, readMask, revealCell, revealed, qualifies, TICKETS
+  GRID_COLUMNS, GRID_ROWS, PANEL_CELLS, PANEL_COUNT, readMask, revealCell, revealed,
+  panelCounts, SYMBOL_NAMES, TICKETS, winningSymbol
 } from './tickets.js';
 import { drawTicketSymbol, spriteImage } from './sprites.js';
 
 const CELL = 4;
 const PANEL_X = [12, 124, 236];
-const TOP = 12;
+const PANEL_Y = [10, 80];
 const WIDTH = 336;
-const HEIGHT = 80;
-const symbolNames = ['Coin', 'Bolt', 'Gem', 'Star', 'Clover', 'Bell'];
+const HEIGHT = 146;
+const RADIUS = 10;
+const boundsOf = panel => [PANEL_X[panel % 3], PANEL_Y[Math.floor(panel / 3)]];
 
 function pattern(ctx, x, y, w, h, seed, colors) {
   for (let py = y; py < y + h; py += 2) {
@@ -21,45 +23,74 @@ function pattern(ctx, x, y, w, h, seed, colors) {
   }
 }
 
-export function appendOdds(target, ticket) {
+function symbolImage(symbol) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32;
+  canvas.height = 32;
+  drawTicketSymbol(canvas.getContext('2d'), symbol, 0, 0, 32, '#332b36');
+  canvas.setAttribute('aria-hidden', 'true');
+  return canvas;
+}
+
+export function appendOdds(target, design, legacy) {
   const details = document.createElement('details');
   details.className = 'ticket-odds';
   const summary = document.createElement('summary');
-  summary.textContent = 'Prizes & odds';
+  summary.textContent = 'Prize legend & odds';
   const list = document.createElement('dl');
-  for (const { prize, weight } of ticket.prizeTable) {
+  for (const { symbol, prize, weight } of [...design.wins, design.prizeTable[0]]) {
     const amount = document.createElement('dt');
-    amount.textContent = prize ? money(prize) : 'No prize';
+    if (symbol !== null) amount.append(symbolImage(symbol));
+    amount.append(symbol === null ? 'No prize' : SYMBOL_NAMES[symbol] + ' · ' + money(prize));
     const odds = document.createElement('dd');
     odds.textContent = (weight / 100).toFixed(2) + '%';
     list.append(amount, odds);
   }
-  details.append(summary, list);
+  if (legacy?.legacy) {
+    const note = document.createElement('p');
+    note.textContent = 'Earlier ticket · Original payout rules apply. Scratch to reveal the result.';
+    details.append(summary, note);
+  } else details.append(summary, list);
   target.append(details);
 }
 
+// A touch drag can suppress the compatibility click on the next tap.
+function scratchControl(button, activate) {
+  let start;
+  button.addEventListener('touchstart', event => {
+    const touch = event.changedTouches[0];
+    start = event.touches.length === 1 ? { id: touch.identifier, x: touch.clientX, y: touch.clientY } : null;
+  }, { passive: true });
+  button.addEventListener('touchcancel', () => { start = null; }, { passive: true });
+  button.addEventListener('touchend', event => {
+    const touch = Array.from(event.changedTouches).find(item => item.identifier === start?.id);
+    const stationary = touch && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) < 12;
+    start = null;
+    if (!stationary || button.disabled || !button.contains(document.elementFromPoint(touch.clientX,touch.clientY))) return;
+    if (event.cancelable) event.preventDefault();
+    activate();
+  }, { passive: false });
+  button.addEventListener('click', activate);
+}
+
 export function createScratchView(dialog, actions) {
-  const queue = dialog.querySelector('.ticket-list');
   const inspection = dialog.querySelector('.ticket-inspection');
-  const drawing = dialog.querySelector('.scratch-board');
-  const face = drawing.querySelector('.scratch-symbols');
-  const coat = drawing.querySelector('.scratch-coat');
-  const dust = drawing.querySelector('.scratch-dust');
-  for (const canvas of [face, coat, dust]) {
-    canvas.width = WIDTH;
-    canvas.height = HEIGHT;
-  }
+  const drawing = drawingLayers(dialog);
+  const { face, coat, dust } = drawing;
+  const f = face.getContext('2d');
   const c = coat.getContext('2d');
   const d = dust.getContext('2d');
   const result = dialog.querySelector('#scratch-result');
   const status = dialog.querySelector('#scratch-status');
   const odds = dialog.querySelector('.scratch-odds');
   const meter = dialog.querySelector('.scratch-meter');
+  const collect = dialog.querySelector('#ticket-collect');
+  const reveal = dialog.querySelector('#ticket-reveal');
   let current;
   let bits;
   let pointer = null;
   let last;
-  let cursor = { x: WIDTH / 2, y: HEIGHT / 2 };
+  let cursor;
   let dirty = new Set();
   let timer;
   let soundAt = -Infinity;
@@ -79,33 +110,26 @@ export function createScratchView(dialog, actions) {
     updateResult();
   }
 
-  function cellRect(cell) {
-    const panel = Math.floor(cell / PANEL_CELLS);
-    const index = cell % PANEL_CELLS;
-    return [PANEL_X[panel] + index % GRID_COLUMNS * CELL, TOP + Math.floor(index / GRID_COLUMNS) * CELL];
-  }
-
   function erase(cell) {
-    const [x, y] = cellRect(cell);
+    const [x, y] = boundsOf(Math.floor(cell / PANEL_CELLS));
+    const index = cell % PANEL_CELLS;
     c.save();
     c.globalCompositeOperation = 'destination-out';
-    c.fillRect(x, y, CELL, CELL);
+    c.fillRect(x + index % GRID_COLUMNS * CELL, y + Math.floor(index / GRID_COLUMNS) * CELL, CELL, CELL);
     c.restore();
   }
 
   function updateResult() {
-    if (!current) return;
-    const covered = [];
-    for (let panel = 0; panel < 3; panel++) {
-      let count = 0;
-      for (let cell = panel * PANEL_CELLS; cell < (panel + 1) * PANEL_CELLS; cell++) count += Number(revealed(bits, cell));
-      covered.push(Math.floor(count * 100 / PANEL_CELLS));
-    }
-    meter.textContent = 'Panels ' + covered.map(percent => percent + '%').join(' · ');
+    const percentages = panelCounts(bits).map(count => Math.floor(count * 100 / PANEL_CELLS) + '%');
+    const text = 'Panels ' + percentages.slice(0,3).join(' · ') + ' / ' + percentages.slice(3).join(' · ');
+    if (meter.textContent !== text) meter.textContent = text;
     result.hidden = !current.complete;
+    collect.hidden = !current.complete;
+    reveal.hidden = current.complete;
     if (current.complete) {
-      const symbols = current.symbols.map(symbol => symbolNames[symbol]).join(' · ');
-      result.textContent = current.claimed ? `${symbols} — ${money(current.prize)} credited` : `${symbols} — No prize`;
+      const symbol = winningSymbol(current.symbols);
+      result.textContent = current.prize ? `Won ${money(current.prize)} · Three ${SYMBOL_NAMES[symbol]}` : 'No prize';
+      collect.textContent = current.prize ? 'Collect ' + money(current.prize) : 'Continue';
     }
   }
 
@@ -114,7 +138,6 @@ export function createScratchView(dialog, actions) {
     bits = readMask(ticket.mask);
     dirty = new Set();
     cursor = { x: WIDTH / 2, y: HEIGHT / 2 };
-    queue.hidden = true;
     inspection.hidden = false;
     const design = TICKETS[ticket.kind];
     dialog.querySelector('#scratch-title').textContent = design.name;
@@ -122,54 +145,35 @@ export function createScratchView(dialog, actions) {
     paper.style.setProperty('--ticket-color', design.color);
     paper.style.setProperty('--ticket-accent', design.accent);
     paper.querySelector('.scratch-banner').replaceChildren(spriteImage(design.art));
-    paper.querySelector('.scratch-rules').textContent = money(design.price) +
-      ' · Scratch all three panels. Match three symbols to win.';
-    const f = face.getContext('2d');
-    f.clearRect(0, 0, WIDTH, HEIGHT);
-    c.clearRect(0, 0, WIDTH, HEIGHT);
-    d.clearRect(0, 0, WIDTH, HEIGHT);
-    for (const [index, x] of PANEL_X.entries()) {
-      f.fillStyle = '#2d231e';
-      f.fillRect(x - 3, TOP - 3, GRID_COLUMNS * CELL + 6, GRID_ROWS * CELL + 6);
-      pattern(f, x, TOP, GRID_COLUMNS * CELL, GRID_ROWS * CELL, ticket.id, ['#ded7b7', '#d8cdaa', '#e5ddc2']);
-      drawTicketSymbol(f, ticket.symbols[index], x + 24, TOP + 7, 42, '#3c362e');
-      pattern(c, x, TOP, GRID_COLUMNS * CELL, GRID_ROWS * CELL, ticket.id + index * 3, ['#888e91', '#a5a9a5', '#9ca4a4', '#bac0b9', '#afb4ad']);
-      c.fillStyle = '#d7d9cb';
-      c.fillRect(x + 3, TOP + 2, GRID_COLUMNS * CELL - 7, 1);
-    }
-    for (let cell = 0; cell < PANEL_CELLS * 3; cell++) if (revealed(bits, cell)) erase(cell);
+    paper.querySelector('.scratch-rules').textContent = money(design.price) + ' · Top prize ' +
+      money(design.max) + ' · Match three identical symbols. Scratch all six panels.';
+    for (const context of [f,c,d]) context.clearRect(0, 0, WIDTH, HEIGHT);
+    ticket.symbols.forEach((symbol, index) => {
+      const [x,y] = boundsOf(index);
+      f.fillStyle = '#36282d';
+      f.fillRect(x - 3, y - 3, GRID_COLUMNS * CELL + 6, GRID_ROWS * CELL + 6);
+      pattern(f, x, y, GRID_COLUMNS * CELL, GRID_ROWS * CELL, ticket.id, ['#ded7b7', '#d8cdaa', '#e5ddc2']);
+      drawTicketSymbol(f, symbol, x + 24, y + 7, 42, '#3c302f');
+      pattern(c, x, y, GRID_COLUMNS * CELL, GRID_ROWS * CELL, ticket.id + index * 3,
+        ['#929699', '#909ca1', '#a4b2b4', '#b3b9b3', '#c4cac0']);
+      c.fillStyle = '#e2e5db';
+      c.fillRect(x + 3, y + 2, GRID_COLUMNS * CELL - 7, 1);
+      c.fillStyle = '#8f988f';
+      for (let line = 0; line < 4; line++) c.fillRect(x + 5, y + 12 + line * 11, GRID_COLUMNS * CELL - 9, 1);
+    });
+    for (let cell = 0; cell < PANEL_CELLS * PANEL_COUNT; cell++) if (revealed(bits, cell)) erase(cell);
     odds.replaceChildren();
-    appendOdds(odds, design);
+    appendOdds(odds, design, ticket);
     status.textContent = '';
     updateResult();
-    coat.focus({ preventScroll: true });
-  }
-
-  function list() {
-    flush();
-    current = undefined;
-    inspection.hidden = true;
-    queue.hidden = false;
-    dialog.querySelector('#scratch-title').textContent = 'Ticket holder';
-    queue.replaceChildren();
-    for (const ticket of actions.getRun().tickets.filter(item => item.received).reverse()) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'ticket-list-item';
-      button.append(spriteImage(TICKETS[ticket.kind].art), document.createTextNode(TICKETS[ticket.kind].name));
-      const label = document.createElement('small');
-      label.textContent = ticket.claimed ? money(ticket.prize) + ' credited' :
-        ticket.complete ? 'No prize' : /[1-9a-f]/.test(ticket.mask) ? 'In progress' : 'Unopened';
-      button.append(label);
-      button.addEventListener('click', () => inspect(ticket));
-      queue.append(button);
-    }
   }
 
   function open() {
-    if (dialog.open) return;
-    list();
+    const ticket = actions.getRun()?.tickets[0];
+    if (!ticket || dialog.open) return;
+    inspect(ticket);
     dialog.showModal();
+    (ticket.complete ? collect : coat).focus({ preventScroll: true });
   }
 
   function point(event) {
@@ -178,19 +182,17 @@ export function createScratchView(dialog, actions) {
   }
 
   function brush(x, y) {
-    const radius = 9;
-    for (const [panel, left] of PANEL_X.entries()) {
-      const first = Math.max(0, Math.floor((x - radius - left) / CELL));
-      const right = Math.min(GRID_COLUMNS - 1, Math.floor((x + radius - left) / CELL));
-      const top = Math.max(0, Math.floor((y - radius - TOP) / CELL));
-      const bottom = Math.min(GRID_ROWS - 1, Math.floor((y + radius - TOP) / CELL));
-      for (let row = top; row <= bottom; row++) {
+    for (let panel = 0; panel < PANEL_COUNT; panel++) {
+      const [left, top] = boundsOf(panel);
+      const first = Math.max(0, Math.floor((x - RADIUS - left) / CELL));
+      const right = Math.min(GRID_COLUMNS - 1, Math.floor((x + RADIUS - left) / CELL));
+      const rowFirst = Math.max(0, Math.floor((y - RADIUS - top) / CELL));
+      const bottom = Math.min(GRID_ROWS - 1, Math.floor((y + RADIUS - top) / CELL));
+      for (let row = rowFirst; row <= bottom; row++) {
         for (let col = first; col <= right; col++) {
-          if (Math.hypot(left + (col + .5) * CELL - x, TOP + (row + .5) * CELL - y) > radius) continue;
+          if (Math.hypot(left + (col + .5) * CELL - x, top + (row + .5) * CELL - y) > RADIUS) continue;
           const cell = panel * PANEL_CELLS + row * GRID_COLUMNS + col;
-          if (!revealCell(bits, cell)) continue;
-          dirty.add(cell);
-          erase(cell);
+          if (revealCell(bits, cell)) dirty.add(cell);
         }
       }
     }
@@ -200,23 +202,31 @@ export function createScratchView(dialog, actions) {
     if (!current || current.complete || !actions.canScratch()) return;
     const from = last ?? next;
     const distance = Math.hypot(next.x - from.x, next.y - from.y);
-    const steps = Math.max(1, Math.ceil(distance / 3));
+    const steps = Math.max(1, Math.ceil(distance / 2.5));
     for (let step = 0; step <= steps; step++) {
       const t = step / steps;
       brush(from.x + (next.x - from.x) * t, from.y + (next.y - from.y) * t);
     }
+    c.save();
+    c.globalCompositeOperation = 'destination-out';
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.lineWidth = RADIUS * 2;
+    c.beginPath();
+    c.moveTo(from.x, from.y);
+    c.lineTo(next.x + .01, next.y + .01);
+    c.stroke();
+    c.restore();
     last = next;
     if (!dirty.size) return;
     d.clearRect(0, 0, WIDTH, HEIGHT);
     d.fillStyle = '#ebe7cbb0';
     for (let i = 0; i < 9; i++) d.fillRect(Math.round(next.x + (i * 7 % 23) - 11), Math.round(next.y + i * 11 % 19 - 9), 2, 1);
-    if (performance.now() - soundAt > 82) {
+    if (performance.now() - soundAt > 90) {
       soundAt = performance.now();
       actions.sound();
     }
-    updateResult();
-    if (qualifies(bits)) flush();
-    else timer ??= setTimeout(flush, 160);
+    timer ??= setTimeout(() => { updateResult(); flush(); }, 125);
   }
 
   function end(event) {
@@ -248,10 +258,50 @@ export function createScratchView(dialog, actions) {
     last = undefined;
     if (event.key === ' ' || event.shiftKey) stroke(cursor);
     d.clearRect(0, 0, WIDTH, HEIGHT);
-    d.strokeStyle = '#e42f46';
+    d.strokeStyle = '#f06a71';
     d.strokeRect(cursor.x - 5, cursor.y - 5, 10, 10);
   });
-  dialog.querySelector('#ticket-back').addEventListener('click', list);
-  dialog.addEventListener('close', () => { if (!dialog.open) { flush(); current = undefined; pointer = null; last = undefined; } });
+  scratchControl(reveal, () => {
+    if (!current || current.complete || !actions.canScratch()) return;
+    for (let i = 0; i < PANEL_CELLS * PANEL_COUNT; i++) if (revealCell(bits, i)) dirty.add(i);
+    c.clearRect(0,0,WIDTH,HEIGHT);
+    flush();
+    if (current.complete) collect.focus({ preventScroll: true });
+  });
+  scratchControl(collect, () => {
+    if (!current?.complete || !actions.collect(current.id)) return;
+    current = undefined;
+    dialog.close();
+    actions.returnToShop();
+  });
+  scratchControl(dialog.querySelector('#scratch-save-exit'), actions.saveExit);
+  scratchControl(dialog.querySelector('[data-close]'), () => {
+    flush();
+    if (dialog.open) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    flush();
+    current = undefined;
+    pointer = null;
+    last = undefined;
+  });
   return { open, flush };
+}
+
+function drawingLayers(dialog) {
+  const board = dialog.querySelector('.scratch-board');
+  const face = board.querySelector('.scratch-symbols');
+  const coat = board.querySelector('.scratch-coat');
+  const dust = board.querySelector('.scratch-dust');
+  face.width = WIDTH;
+  face.height = HEIGHT;
+  // The foil uses a sharper backing store independently of the pixelated paper.
+  const resolution = Math.min(3, Math.max(2, Math.ceil(window.devicePixelRatio || 1)));
+  for (const layer of [coat,dust]) {
+    layer.width = WIDTH * resolution;
+    layer.height = HEIGHT * resolution;
+    layer.getContext('2d').scale(resolution,resolution);
+  }
+  return { face, coat, dust };
 }

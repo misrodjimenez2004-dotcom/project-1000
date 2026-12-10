@@ -1,7 +1,7 @@
 import './style.css';
 import { advance, balanceCents, DAY_MS, earn, money, newRun, playtime, press, SAVE_MS } from './run.js';
 import { saveStore, SLOT_COUNT, SLOT_PREFIX } from './storage.js';
-import { mechanicalClick, packageSound, scratchSound } from './audio.js';
+import { bindAudioSettings, mechanicalClick, packageSound, scratchSound, titleAmbience } from './audio.js';
 import { createRoom } from './room.js';
 import { collectDelivery, deliveryProduct, openDelivery, placeOrder } from './shop.js';
 import { buyBusiness } from './business.js';
@@ -9,7 +9,9 @@ import { populatePacket } from './packet-view.js';
 import { createPhone } from './phone.js';
 import { spriteImage } from './sprites.js';
 import { createScratchView } from './scratch-view.js';
-import { commitScratch } from './tickets.js';
+import { collectTicket, commitScratch } from './tickets.js';
+import { buyPosition, sellPosition } from './market.js';
+import { drawTitle } from './title-art.js';
 import { toMicros } from './currency.js';
 
 const app = document.querySelector('#app');
@@ -29,9 +31,11 @@ const phoneButton = document.querySelector('#phone-button');
 const packetButton = document.querySelector('#packet-button');
 const settingsStatus = document.querySelector('#settings-status');
 
-const ticketsButton = document.querySelector('#tickets-button');
+const front = document.querySelector('#front');
+const studio = document.querySelector('#studio');
+const audio = document.querySelector('#audio-settings');
 const scratchDialog = document.querySelector('#scratch');
-const dialogs = [settings, phoneDialog, delivery, packet, scratchDialog];
+const dialogs = [settings, phoneDialog, delivery, packet, scratchDialog, audio];
 const button = document.querySelector('#room-button');
 const error = document.querySelector('#save-error');
 const confirm = document.querySelector('#confirm');
@@ -54,10 +58,28 @@ const phone = createPhone(phoneDialog, phoneButton, {
   },
   order(type, level) {
     if (transact(run => placeOrder(run, type, level), phone.message)) {
+      if (type === 'ticket') {
+        phone.open(true);
+        scratch.open();
+        return;
+      }
       packageSound('thud');
       phone.refresh(active.run, true);
       phone.message('Order confirmed · Delivered', true);
     }
+  },
+  resumeTicket() {
+    if (checkTime()) scratch.open();
+  },
+  marketBuy(index, cents) {
+    if (transact(run => buyPosition(run, index, cents), phone.message)) phone.message();
+  },
+  marketSell() {
+    const credit = (run, amount, profit) => {
+      run.balance += amount;
+      run.lifetime += profit;
+    };
+    if (transact(run => sellPosition(run, credit), phone.message)) phone.message();
   },
   business(index, level) {
     if (transact(run => buyBusiness(run, index, level), phone.message)) {
@@ -71,15 +93,15 @@ const scratch = createScratchView(scratchDialog, {
   getRun: () => active?.run,
   canScratch: () => Boolean(active?.run.days && !suspended && !document.hidden && scratchDialog.open),
   save(id, cells, paused) {
-    const credit = (run, cents) => earn(run, toMicros(cents));
-    if (!transact(run => commitScratch(run, id, cells, credit), showError, paused)) return null;
-    return active.run.tickets.find(ticket => ticket.id === id);
+    if (!transact(run => commitScratch(run, id, cells), showError, paused)) return null;
+    return active.run.tickets[0];
   },
+  collect(id) {
+    return transact(run => collectTicket(run, id, (state, cents) => earn(state, toMicros(cents))), showError);
+  },
+  returnToShop: () => phone.open(true),
+  saveExit,
   sound: scratchSound
-});
-
-ticketsButton.addEventListener('click', () => {
-  if (checkTime() && active.run.tickets.some(ticket => ticket.received)) scratch.open();
 });
 
 function showError(message = '') {
@@ -89,6 +111,9 @@ function showError(message = '') {
 
 function view(name) {
   app.dataset.view = name;
+  app.hidden = name === 'title';
+  front.hidden = name !== 'title' || !studio.hidden;
+  titleAmbience(name === 'title' || name === 'menu');
   menu.hidden = name !== 'menu';
   ending.hidden = name !== 'ending';
   const playing = name === 'play';
@@ -101,7 +126,6 @@ function view(name) {
   phoneButton.hidden = button.hidden;
   deliveryButton.hidden = button.hidden || !active?.run.deliveries.length;
   packetButton.hidden = button.hidden || !active?.run.packetOwned;
-  ticketsButton.hidden = button.hidden || !active?.run.tickets.some(ticket => ticket.received);
   document.querySelector('#room').setAttribute('aria-label', name === 'play' ?
     `${active.run.days} days, ${money(balanceCents(active.run))}` : 'Chamber');
 }
@@ -169,13 +193,12 @@ function save(run = active.run) {
 }
 
 function updateDisplay() {
-  const { days, upgradeLevel, packetOwned, deliveries, phaseMs, tickets } = active.run;
+  const { days, upgradeLevel, packetOwned, deliveries, phaseMs } = active.run;
   const cents = balanceCents(active.run);
-  room?.show(days, cents, upgradeLevel, packetOwned, deliveries, phoneLifted, tickets.some(ticket => ticket.received));
+  room?.show(days, cents, upgradeLevel, packetOwned, deliveries, phoneLifted);
   room?.outside(phaseMs);
   const playing = app.dataset.view === 'play' && room;
   packetButton.hidden = !playing || !packetOwned;
-  ticketsButton.hidden = !playing || !tickets.some(ticket => ticket.received);
   deliveryButton.hidden = !playing || !deliveries.length;
   deliveryButton.setAttribute('aria-label', deliveries.length > 1 ? 'Packages' : 'Package');
   document.querySelector('#room').setAttribute('aria-label', `${days} days, ${money(cents)}`);
@@ -203,7 +226,14 @@ function openSlot(slot) {
   } else {
     view('play');
     resumeClock();
+    resumeScratch();
   }
+}
+
+function resumeScratch() {
+  if (!room || app.dataset.view !== 'play' || !active?.run.days || !active.run.tickets.length) return;
+  phone.open(true);
+  scratch.open();
 }
 
 function stopClock() {
@@ -228,14 +258,17 @@ function sample() {
   if (elapsed < 0 || elapsed > 1000) return;
   const days = active.run.days;
   const cents = balanceCents(active.run);
+  const marketTicks = active.run.position?.ticks;
   if (scratchDialog.open && active.run.days === 1 && active.run.remainder + elapsed >= DAY_MS) scratch.flush(true);
   advance(active.run, elapsed);
   room?.outside(active.run.phaseMs);
-  if (active.run.days !== days || balanceCents(active.run) !== cents) updateDisplay();
-  if (!active.run.days) finish();
-  else if (active.run.days !== days || active.run.playMs - lastSavedPlaytime >= SAVE_MS) {
+  const marketChanged = marketTicks !== active.run.position?.ticks;
+  if (active.run.days && (marketChanged || active.run.days !== days || active.run.playMs - lastSavedPlaytime >= SAVE_MS)) {
     if (!save()) lastSavedPlaytime = active.run.playMs;
   }
+  if (active.run.days !== days || balanceCents(active.run) !== cents) updateDisplay();
+  else if (marketChanged) phone.refresh(active.run);
+  if (!active.run.days) finish();
 }
 
 function tick() {
@@ -314,7 +347,7 @@ function showParcel(opening) {
   const item = deliveryProduct(order);
   delivery.querySelector('#delivery-title').textContent = item.name;
   notice(parcelStatus);
-  collectButton.textContent = order.type === 'upgrade' ? 'Install upgrade' : order.type === 'ticket' ? 'Collect ticket' : 'Collect packet';
+  collectButton.textContent = order.type === 'upgrade' ? 'Install upgrade' : 'Collect packet';
   collectButton.disabled = opening;
   const opened = spriteImage('parcel:4', 'parcel-box');
   const product = spriteImage(item.art, 'parcel-product');
@@ -364,10 +397,6 @@ collectButton.addEventListener('click', () => {
       room.install();
       packageSound('thud');
     }
-    if (type === 'ticket' && deliveryButton.hidden) {
-      ticketsButton.focus();
-      return;
-    }
     if (!deliveryButton.hidden) deliveryButton.focus();
     else if (!packetButton.hidden) packetButton.focus();
     else phoneButton.focus();
@@ -384,10 +413,7 @@ phoneButton.addEventListener('click', () => {
 });
 packetButton.addEventListener('click', openPacket);
 dialogs.forEach(dialog => dialog.addEventListener('click', event => {
-  if (event.target.closest('[data-close]')) {
-    if (dialog === scratchDialog) scratch.flush();
-    dialog.close();
-  }
+  if (dialog !== scratchDialog && event.target.closest('[data-close]')) dialog.close();
 }));
 scratchDialog.addEventListener('cancel', () => scratch.flush());
 packet.addEventListener('close', () => {
@@ -400,11 +426,39 @@ packet.addEventListener('close', () => {
 document.querySelector('#save-game').addEventListener('click', () => {
   if (checkTime()) notice(settingsStatus, save() ? 'Game saved' : error.textContent);
 });
-document.querySelector('#save-exit').addEventListener('click', () => {
+function saveExit() {
+  scratch.flush();
   if (!checkTime()) return;
   if (save()) goToMenu();
   else notice(settingsStatus, error.textContent);
+}
+document.querySelector('#save-exit').addEventListener('click', saveExit);
+document.querySelector('#start-game').addEventListener('click', () => {
+  titleAmbience(true, true);
+  view('menu');
+  renderSlots();
+  slots.querySelector('button')?.focus();
 });
+document.querySelector('#return-title').addEventListener('click', () => {
+  view('title');
+  document.querySelector('#start-game').focus();
+});
+document.querySelector('#title-settings').addEventListener('click', () => {
+  titleAmbience(true, true);
+  audio.showModal();
+});
+document.querySelector('#game-audio').addEventListener('click', () => audio.showModal());
+bindAudioSettings(audio);
+drawTitle(document.querySelector('#title-art'));
+function showTitle() {
+  studio.hidden = true;
+  view('title');
+}
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) showTitle();
+else {
+  studio.querySelector('span').addEventListener('animationend', showTitle, { once: true });
+  setTimeout(() => { if (!studio.hidden) showTitle(); }, 2900);
+}
 
 for (const eventName of ['contextmenu', 'dragstart', 'selectstart']) {
   app.addEventListener(eventName, event => {
@@ -450,6 +504,7 @@ createRoom(document.querySelector('#room'), scene => {
   if (active) updateDisplay();
   view(app.dataset.view);
   resumeClock();
+  resumeScratch();
 });
 
 

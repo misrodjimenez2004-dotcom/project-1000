@@ -1,3 +1,4 @@
+import { advanceMarket } from './market.js';
 import { START_PAYOUT } from './shop.js';
 import { ACCRUAL_SCALE, BUSINESSES, passiveRate } from './business.js';
 
@@ -12,7 +13,7 @@ export function newRun() {
     balance: 0n, lifetime: 0n, incomeRemainder: 0, days: 1000, remainder: 0, playMs: 0, phaseMs: 0,
     packetOwned: false, upgradeLevel: 0, payout: START_PAYOUT, deliveries: [],
     businessLevels: BUSINESSES.map(() => 0),
-    tickets: [], nextTicketId: 1
+    tickets: [], nextTicketId: 1, position: null, marketResult: null
   };
 }
 
@@ -32,6 +33,7 @@ export function advance(run, elapsed) {
   run.playMs += active;
   run.phaseMs = (run.phaseMs + active) % DAY_MS;
 
+  advanceMarket(run, active);
   const rate = passiveRate(run);
   if (rate) {
     const elapsedUs = Math.round(run.playMs * 1000) - before;

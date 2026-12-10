@@ -14,8 +14,8 @@ const run = async (page, slot = 1) => {
   const value = (await read(page, slot))?.run;
   return value && { ...value, balance: Number(value.balance), lifetime: Number(value.lifetime) };
 };
-const seed = (page, value, slot = 1, version = 4) => page.evaluate(([saveKey, state, version]) => {
-  if (version === 4) {
+const seed = (page, value, slot = 1, version = 5) => page.evaluate(([saveKey, state, version]) => {
+  if (version >= 4) {
     state.balance = String(state.balance);
     state.lifetime = String(state.lifetime);
   }
@@ -38,13 +38,17 @@ const saveExit = async page => {
   await button(page, 'Save & Exit').click();
 };
 const canvas = page => page.locator('#room canvas');
+const enterMenu = async page => {
+  await button(page, 'Play').click();
+  await canvas(page).waitFor();
+};
 const load = async page => {
   await page.goto(base);
-  await canvas(page).waitFor();
+  await enterMenu(page);
 };
 const reload = async page => {
   await page.reload();
-  await canvas(page).waitFor();
+  await enterMenu(page);
 };
 const near = (value, expected, tolerance = 140) => assert.ok(Math.abs(value - expected) < tolerance, `${value} ≈ ${expected}`);
 const screenshot = (page, name) => process.env.SCREENSHOT_DIR ?
@@ -63,7 +67,25 @@ try {
       return start.apply(this, args);
     };
   });
-  await load(desktop);
+  await desktop.goto(base);
+  await desktop.locator('#studio').waitFor();
+  assert.equal(await desktop.locator('#studio').textContent(), 'TIRANICAL GAMES');
+  await desktop.getByRole('heading', { name:'THE BUTTON' }).waitFor();
+  assert.ok(await desktop.getByText('an incremental game about a button').isVisible());
+  const titlePixels = await desktop.locator('#title-art').evaluate(canvas => {
+    const context = canvas.getContext('2d');
+    return [...context.getImageData(318,270,1,1).data];
+  });
+  assert.ok(titlePixels[0] > titlePixels[1] * 1.4, 'the distant red button is drawn');
+  await button(desktop,'Settings').click();
+  await desktop.getByLabel('Ambience').evaluate(input => {
+    input.value = '25';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await button(desktop,'Done').click();
+  await screenshot(desktop,'title');
+  await enterMenu(desktop);
+  await desktop.emulateMedia({ reducedMotion:'reduce' });
   await desktop.clock.install();
   assert.equal(await desktop.getByRole('button', { name: 'New run' }).count(), 3);
   await start(desktop);
@@ -102,7 +124,7 @@ try {
   assert.equal(first.days, 720);
   near(first.remainder, old.remainder);
   near(first.playMs, old.playMs);
-  assert.equal((await read(desktop, 2)).version, 4);
+  assert.equal((await read(desktop, 2)).version, 5);
   await start(desktop, 3);
   assert.equal(await button(desktop, 'Read Information Packet').count(), 1);
   await red(desktop).click();
@@ -121,7 +143,7 @@ try {
   assert.equal(await read(desktop, 2), null);
 
   const mobileContext = await browser.newContext({
-    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, reducedMotion: 'reduce'
   });
   let mobile = await mobileContext.newPage();
   watch(mobile);
@@ -150,7 +172,11 @@ try {
   await openPhone(mobile);
   await screenshot(mobile, 'phone');
   await openApp(mobile, 'Stocks');
-  await mobile.getByRole('heading', { name: 'Coming Soon' }).waitFor();
+  await mobile.getByRole('heading', { name: 'Stocks' }).waitFor();
+  for (const ticker of ['EVE','TTN','NUK','BLK']) await button(mobile,ticker).tap();
+  assert.ok(await mobile.getByText('Extreme volatility').isVisible());
+  assert.ok(await button(mobile,'Buy').isDisabled());
+  await screenshot(mobile,'stocks');
   await home(mobile);
   await openApp(mobile, 'Side Hustle');
   assert.equal(await mobile.locator('.phone-card').count(), 8);
@@ -324,7 +350,7 @@ try {
     await button(desktop, /Return to menu/).click();
   }
   const ticketContext = await browser.newContext({
-    viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true
+    viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true, reducedMotion:'reduce'
   });
   const ticketPage = await ticketContext.newPage();
   watch(ticketPage);
@@ -332,7 +358,7 @@ try {
   await ticketPage.addInitScript(() => {
     const original = Crypto.prototype.getRandomValues;
     Crypto.prototype.getRandomValues = function (values) {
-      if (values instanceof Uint32Array && values.length === 1) { values[0] = 9_999; return values; }
+      if (values instanceof Uint32Array && values.length === 1) { values[0] = window.testRoll ?? 9_999; return values; }
       return original.call(this, values);
     };
   });
@@ -352,26 +378,21 @@ try {
   assert.equal((await run(ticketPage)).days, 1000);
   await button(ticketPage, 'Scratch-Offs').tap();
   const lucky = ticketPage.locator('.phone-card').filter({ hasText: 'Lucky Penny' });
-  await lucky.getByText('Prizes & odds').tap();
-  assert.ok(await lucky.getByText('0.15%').isVisible());
-  await lucky.getByRole('button', { name: 'Order · $0.50' }).tap();
+  await lucky.getByText('Prize legend & odds').tap();
+  assert.ok(await lucky.getByText('0.08%').isVisible());
+  await lucky.getByRole('button', { name: 'Buy · $0.50' }).tap();
   const paid = await run(ticketPage);
   assert.equal(paid.balance, 4_500_000);
   assert.equal(paid.tickets[0].prize, 1000);
-  assert.equal(paid.tickets[0].received, false);
-  await closePhone(ticketPage);
-  await reload(ticketPage);
-  await start(ticketPage);
-  await button(ticketPage, 'Package').tap();
-  await button(ticketPage, 'Collect ticket').tap();
-  await button(ticketPage, 'Ticket holder').tap();
-  await button(ticketPage, /Lucky Penny/).tap();
+  assert.equal(paid.deliveries.length,0);
+  await ticketPage.locator('#scratch').waitFor();
+  assert.equal(await ticketPage.locator('#ticket-collect').isVisible(),false);
   await screenshot(ticketPage, 'scratch');
   const coat = ticketPage.locator('.scratch-coat');
   const touchClient = await ticketContext.newCDPSession(ticketPage);
   const drawStroke = async (x1, y1, x2, y2) => {
     const bounds = await coat.boundingBox();
-    const point = (x, y) => [{ x: Math.round(bounds.x + x / 336 * bounds.width), y: Math.round(bounds.y + y / 80 * bounds.height) }];
+    const point = (x, y) => [{ x: Math.round(bounds.x + x / 336 * bounds.width), y: Math.round(bounds.y + y / 146 * bounds.height) }];
     await touchClient.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(x1, y1) });
     await touchClient.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(x2, y2) });
     await touchClient.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -380,45 +401,109 @@ try {
   const partial = await run(ticketPage);
   assert.match(partial.tickets[0].mask, /[1-9a-f]/);
   assert.equal(partial.tickets[0].complete, false);
-  const scratchAlpha = () => coat.evaluate(node => [
-    node.getContext('2d').getImageData(35, 25, 1, 1).data[3],
-    node.getContext('2d').getImageData(155, 24, 1, 1).data[3]
-  ]);
+  const scratchAlpha = () => coat.evaluate(node => {
+    const scale=node.width/336;
+    const context=node.getContext('2d');
+    return [context.getImageData(35*scale,25*scale,1,1).data[3],context.getImageData(155*scale,24*scale,1,1).data[3]];
+  });
   assert.deepEqual(await scratchAlpha(), [0, 255]);
-  await button(ticketPage, 'Close tickets').tap();
+  await button(ticketPage, 'Save & Exit').tap();
+  await start(ticketPage);
+  await ticketPage.locator('#scratch').waitFor();
   await reload(ticketPage);
   await start(ticketPage);
-  await button(ticketPage, 'Ticket holder').tap();
-  await button(ticketPage, /Lucky Penny/).tap();
+  await ticketPage.locator('#scratch').waitFor();
   assert.deepEqual(await scratchAlpha(), [0, 255]);
   assert.equal((await run(ticketPage)).tickets[0].mask, partial.tickets[0].mask);
-  for (const x of [12, 124]) {
-    for (const y of [21, 36, 51, 64]) await drawStroke(x + 7, y, x + 81, y);
+  for (const x of [12,124,236]) for (const y of [20,36,52,61,90,106,122,131]) {
+    if (x===236 && y>=90) continue;
+    await drawStroke(x+7,y,x+81,y);
   }
-  // Exercise mouse dragging on the same compositing layer as touch.
+  assert.equal(await ticketPage.locator('#ticket-collect').isVisible(),false);
   const box = await coat.boundingBox();
-  for (const y of [21, 36, 51, 64]) {
-    const row = box.y + y / 80 * box.height;
-    await ticketPage.mouse.move(box.x + 243 / 336 * box.width, row);
+  for (const y of [90,106,122,131]) {
+    const row = box.y + y / 146 * box.height;
+    await ticketPage.mouse.move(box.x + 243 / 336 * box.width,row);
     await ticketPage.mouse.down();
-    await ticketPage.mouse.move(box.x + 317 / 336 * box.width, row, { steps: 3 });
+    await ticketPage.mouse.move(box.x + 317 / 336 * box.width,row,{steps:3});
     await ticketPage.mouse.up();
   }
-  await ticketPage.getByText(/\$10\.00 credited/).waitFor();
-  const won = await run(ticketPage);
-  assert.equal(won.balance, 14_500_000);
-  assert.equal(won.tickets[0].claimed, true);
-  await drawStroke(15, 27, 97, 27);
-  await button(ticketPage, 'Close tickets').tap();
+  await ticketPage.getByText(/Won \$10\.00/).waitFor();
+  assert.equal((await run(ticketPage)).balance,paid.balance);
   await reload(ticketPage);
   await start(ticketPage);
-  await button(ticketPage, 'Ticket holder').tap();
-  await button(ticketPage, /Lucky Penny/).tap();
-  assert.equal((await run(ticketPage)).balance, won.balance);
-  assert.equal((await run(ticketPage)).tickets[0].prize, won.tickets[0].prize);
-  assert.deepEqual(await scratchAlpha(), [0, 0]);
+  await button(ticketPage,'Collect $10.00').tap();
+  const won = await run(ticketPage);
+  assert.equal(won.balance,14_500_000);
+  assert.deepEqual(won.tickets,[]);
+  assert.ok(await button(ticketPage,'Scratch-Offs').isVisible());
+  await ticketPage.locator('#ticket-collect').evaluate(node=>node.click());
+  assert.equal((await run(ticketPage)).balance,won.balance);
+  await ticketPage.evaluate(() => window.testRoll=0);
+  await lucky.getByRole('button',{name:'Buy · $0.50'}).tap();
+  await button(ticketPage,'Accessible Reveal').tap();
+  await ticketPage.locator('#scratch-result').waitFor();
+  assert.equal(await ticketPage.locator('#scratch-result').textContent(),'No prize');
+  await ticketPage.locator('#scratch').getByRole('button',{name:'Continue',exact:true}).tap();
+  assert.equal((await run(ticketPage)).balance,14_000_000);
+
+  const marketPage = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
+  watch(marketPage);
+  await marketPage.addInitScript(() => {
+    const original=Crypto.prototype.getRandomValues;
+    Crypto.prototype.getRandomValues=function(values){
+      if(values instanceof Uint32Array && values.length===1){values[0]=window.stockSeed ?? 93844709;return values;}
+      return original.call(this,values);
+    };
+  });
+  await load(marketPage);
+  await seed(marketPage,{...newRun(),balance:20_000_000,lifetime:20_000_000});
+  await reload(marketPage);
+  await start(marketPage);
+  await marketPage.clock.install();
+  await openPhone(marketPage);
+  await openApp(marketPage,'Stocks');
+  await button(marketPage,'25%').tap();
+  assert.equal(await marketPage.getByLabel('Investment amount').inputValue(),'5.00');
+  await marketPage.getByLabel('Investment amount').fill('20.01');
+  assert.ok(await button(marketPage,'Buy').isDisabled());
+  await marketPage.getByLabel('Investment amount').fill('0.01');
+  await button(marketPage,'Buy').tap();
+  assert.equal((await run(marketPage)).position.invested,'10000');
+  assert.ok(await button(marketPage,'Buy').isDisabled());
+  await button(marketPage,'Sell').tap();
+  assert.equal((await run(marketPage)).position,null);
+  assert.equal((await run(marketPage)).balance,20_000_000);
+  assert.ok(await button(marketPage,'Sell').isDisabled());
+
+  await marketPage.getByLabel('Investment amount').fill('5.00');
+  await button(marketPage,'Buy').tap();
+  await home(marketPage);
+  await openApp(marketPage,'Side Hustle');
+  await marketPage.clock.runFor(1480);
+  const moving=await run(marketPage);
+  assert.ok(moving.position.ticks>=2);
+  await closePhone(marketPage);
+  await saveExit(marketPage);
+  const marketSaved=await run(marketPage);
+  await marketPage.clock.fastForward(65_000);
+  assert.deepEqual(await run(marketPage),marketSaved);
+  await reload(marketPage);
+  await start(marketPage);
+  await openPhone(marketPage);
+  await openApp(marketPage,'Stocks');
+  await button(marketPage,'Sell').tap();
+  assert.equal((await run(marketPage)).position,null);
+  await marketPage.evaluate(() => window.stockSeed=1);
+  await button(marketPage,'BLK').tap();
+  await marketPage.getByLabel('Investment amount').fill('1.00');
+  await button(marketPage,'Buy').tap();
+  await marketPage.clock.runFor(720);
+  await marketPage.getByText('Market crash · Position lost').waitFor();
+  assert.equal((await run(marketPage)).marketResult.type,'crash');
+  assert.ok(await button(marketPage,'Sell').isDisabled());
   assert.deepEqual(errors, []);
-  const perf = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const perf = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion:'reduce' });
   await load(perf);
   await start(perf);
   const throttle = await perf.context().newCDPSession(perf);
@@ -440,7 +525,7 @@ try {
   }));
   assert.ok(stats.frames > 35, 'room animation keeps updating under CPU throttling');
   console.log(`Mobile Chromium 4× CPU throttle: ${stats.frames} frames in 2.5 seconds, p95 ${stats.p95} ms.`);
-  console.log('Phase 4 desktop and mobile gameplay checks passed.');
+  console.log('Phase 5 desktop and mobile gameplay checks passed.');
 } finally {
   await browser.close();
 }

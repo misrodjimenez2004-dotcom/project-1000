@@ -41,7 +41,6 @@ export const PACKET = {
 };
 
 export function deliveryProduct(delivery) {
-  if (delivery.type === 'ticket') return TICKETS[delivery.kind];
   return delivery.type === 'packet' ? PACKET : UPGRADES[delivery.level];
 }
 
@@ -49,11 +48,9 @@ export function placeOrder(run, type, expectedLevel) {
   if (!run.days || (type !== 'ticket' && run.deliveries.some(delivery => delivery.type === type))) return false;
   if (type === 'ticket') {
     const product = TICKETS[expectedLevel];
-    if (!product || run.balance < toMicros(product.price) || !Number.isSafeInteger(run.nextTicketId + 1)) return false;
-    const ticket = newTicket(run.nextTicketId++, expectedLevel);
+    if (run.tickets.length || !product || run.balance < toMicros(product.price) || !Number.isSafeInteger(run.nextTicketId + 1)) return false;
+    run.tickets.push(newTicket(run.nextTicketId++, expectedLevel));
     run.balance -= toMicros(product.price);
-    run.tickets.push(ticket);
-    run.deliveries.push({ type, kind: expectedLevel, ticketId: ticket.id, opened: false });
     return true;
   }
   if (type === 'packet' && run.packetOwned) return false;
@@ -79,10 +76,6 @@ export function collectDelivery(run) {
   if (!run.days || !delivery?.opened) return false;
   if (delivery.type === 'packet') {
     run.packetOwned = true;
-  } else if (delivery.type === 'ticket') {
-    const ticket = run.tickets.find(item => item.id === delivery.ticketId);
-    if (!ticket || ticket.received) return false;
-    ticket.received = true;
   } else {
     run.upgradeLevel += 1;
     run.payout = UPGRADES[delivery.level].payout;

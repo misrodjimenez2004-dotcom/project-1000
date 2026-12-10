@@ -8,7 +8,9 @@ import {
 } from '../src/business.js';
 
 import { toMicros } from '../src/currency.js';
-import { commitScratch, DRAW_WEIGHT, MASK_SIZE, newTicket, PANEL_CELLS, prizeAt, readMask, revealed, TICKETS } from '../src/tickets.js';
+import { collectTicket, commitScratch, DRAW_WEIGHT, MASK_SIZE, newTicket, PANEL_CELLS, PANEL_COUNT, prizeAt, readMask, revealed, TICKETS, winningSymbol } from '../src/tickets.js';
+
+import { advanceMarket, buyPosition, COMPANIES, MARKET_TICK, PAR, parseStake, positionValue, sellPosition } from '../src/market.js';
 
 function fakeStorage() {
   const data = new Map();
@@ -70,7 +72,7 @@ test('Phase 1 and Phase 2 slots migrate, preserving installed upgrades and owner
   assert.deepEqual(second.deliveries, []);
   assert.equal(store.read(3), null);
   store.write(2, second);
-  assert.equal(JSON.parse(storage.getItem(SLOT_PREFIX + 2)).version, 4);
+  assert.equal(JSON.parse(storage.getItem(SLOT_PREFIX + 2)).version, 5);
   store.remove(1);
   assert.equal(store.read(1), null);
   assert.deepEqual(store.read(2), second);
@@ -206,56 +208,202 @@ test('Phase 3 balances, business levels, deliveries and timing migrate without l
   assert.equal(store.snapshot(1).raw, written);
 });
 
-test('all six weighted tables enumerate to exactly 80 percent RTP', () => {
-  for (const [index, ticket] of TICKETS.entries()) {
+test('60,000 draws match all advertised symbol rewards and exact 80 percent RTP', () => {
+  for (const [index, design] of TICKETS.entries()) {
     const counts = new Map();
     let sum = 0n;
     for (let roll = 0; roll < DRAW_WEIGHT; roll++) {
+      let draw = true;
+      const ticket = newTicket(1, index, limit => {
+        if (draw) { draw = false; return roll; }
+        return (roll * 17 + 11) % limit;
+      });
       const prize = prizeAt(index, roll);
+      const symbol = winningSymbol(ticket.symbols);
+      if (prize) {
+        assert.notEqual(symbol, null);
+        assert.equal(ticket.symbols.filter(value => value === symbol).length, 3);
+        assert.equal(design.wins[symbol].prize, prize);
+      } else {
+        assert.equal(symbol, null);
+        assert.ok(ticket.symbols.every(symbol => ticket.symbols.filter(item => item === symbol).length <= 2));
+      }
       counts.set(prize, (counts.get(prize) ?? 0) + 1);
       sum += BigInt(prize);
     }
-    for (const entry of ticket.prizeTable) assert.equal(counts.get(entry.prize), entry.weight);
-    assert.equal(sum * 5n, BigInt(ticket.price) * BigInt(DRAW_WEIGHT) * 4n);
-    assert.equal(ticket.prizeTable.at(-1).prize, ticket.max);
+    for (const entry of design.prizeTable) assert.equal(counts.get(entry.prize), entry.weight);
+    assert.equal(sum * 5n, BigInt(design.price) * BigInt(DRAW_WEIGHT) * 4n);
   }
 });
 
-test('scratch state persists, only marked cells clear, and prizes are credited exactly once', () => {
+test('each of the 36 winning symbol and ticket pairs credits the printed amount', () => {
+  const cells = Array.from({length:PANEL_CELLS * PANEL_COUNT}, (_,i)=>i);
+  const credit = (state,cents)=>earn(state,toMicros(cents));
+  for (const [index,design] of TICKETS.entries()) {
+    let firstRoll = design.prizeTable[0].weight;
+    for (const outcome of design.wins) {
+      let draw = true;
+      const ticket = newTicket(1,index,()=> {
+        if (!draw) return 0;
+        draw = false;
+        return firstRoll;
+      });
+      const run = {...newRun(),tickets:[ticket],nextTicketId:2};
+      assert.equal(winningSymbol(ticket.symbols),outcome.symbol);
+      assert.equal(commitScratch(run,1,cells),true);
+      assert.equal(collectTicket(run,1,credit),true);
+      assert.equal(run.balance,toMicros(outcome.prize));
+      assert.equal(collectTicket(run,1,credit),false);
+      firstRoll += outcome.weight;
+    }
+  }
+});
+
+test('partial tickets survive saves and settlement consumes the ticket and credits once', () => {
   const store = saveStore(fakeStorage());
   const run = { ...newRun(), balance: 10_000_000_000_000_000_001n, lifetime: 10_000_000_000_000_000_001n };
-  const winning = newTicket(1, 5, limit => limit - 1);
-  const losing = newTicket(2, 0, () => 0);
-  run.tickets.push(winning, losing);
-  run.nextTicketId = 3;
-  run.deliveries.push({ type: 'ticket', kind: 5, ticketId: 1, opened: false }, { type: 'ticket', kind: 0, ticketId: 2, opened: false });
-  assert.equal(openDelivery(run), true);
-  assert.equal(collectDelivery(run), true);
+  const win = newTicket(1, 5, limit => limit - 1);
+  run.tickets.push(win);
+  run.nextTicketId = 2;
+  assert.equal(placeOrder(run,'ticket',0),false);
   const credit = (state, cents) => earn(state, toMicros(cents));
-  assert.equal(commitScratch(run, 1, [0, 1, 2], credit), true);
+  assert.equal(commitScratch(run, 1, [0,1,2]), true);
   store.write(1, run);
   const saved = store.read(1);
   assert.equal(saved.tickets[0].prize, 100_000_000);
   assert.equal(saved.tickets[0].mask.length, MASK_SIZE);
   assert.equal(revealed(readMask(saved.tickets[0].mask), 2), true);
   assert.equal(revealed(readMask(saved.tickets[0].mask), 3), false);
-  assert.equal(saved.tickets[0].complete, false);
-  const cells = Array.from({length: PANEL_CELLS * 3}, (_, i) => i);
-  const balance = saved.balance;
-  assert.equal(commitScratch(saved, 1, cells, credit), true);
-  assert.equal(saved.balance, balance + 1_000_000_000_000n);
-  store.write(1, saved);
-  const claimed = store.read(1);
-  assert.equal(claimed.tickets[0].claimed, true);
-  assert.equal(commitScratch(claimed, 1, cells, credit), false);
-  assert.equal(claimed.balance, saved.balance);
-  assert.equal(openDelivery(claimed), true);
-  assert.equal(collectDelivery(claimed), true);
-  assert.equal(commitScratch(claimed, 2, cells, credit), true);
-  assert.equal(claimed.balance, saved.balance);
-  assert.equal(claimed.tickets[1].claimed, false);
-  assert.equal(claimed.tickets[1].complete, true);
-  assert.equal(money(balanceCents(claimed)), '$10,000,001,000,000.00');
+  const cells = Array.from({length:PANEL_CELLS * PANEL_COUNT}, (_,i) => i);
+  assert.equal(collectTicket(saved,1,credit),false);
+  assert.equal(commitScratch(saved,1,cells.slice(0, PANEL_CELLS * 5)),true);
+  assert.equal(saved.tickets[0].complete,false);
+  assert.equal(commitScratch(saved,1,cells),true);
+  store.write(1,saved);
+  const complete = store.read(1);
+  assert.equal(complete.balance,saved.balance);
+  assert.equal(collectTicket(complete,1,credit),true);
+  assert.equal(complete.balance,saved.balance+1_000_000_000_000n);
+  assert.equal(collectTicket(complete,1,credit),false);
+  assert.deepEqual(complete.tickets,[]);
+  complete.tickets.push(newTicket(2,0,() => 0));
+  complete.nextTicketId = 3;
+  assert.equal(commitScratch(complete,2,cells),true);
+  assert.equal(collectTicket(complete,2,credit),true);
+  assert.equal(complete.balance,saved.balance+1_000_000_000_000n);
+});
+
+test('Phase 4 ticket migration retains prior prizes, scratched cells and physical deliveries', () => {
+  const storage = fakeStorage();
+  const store = saveStore(storage);
+  const phase4 = { ...newRun(), balance: '500000', lifetime: '2000000', nextTicketId: 4,
+    tickets: [
+      { id:1,kind:0,prize:250,symbols:[3,3,3],mask:'7'+'0'.repeat(230),complete:false,received:true,claimed:false },
+      { id:2,kind:0,prize:50,symbols:[2,2,2],mask:'f'.repeat(231),complete:true,received:true,claimed:true },
+      { id:3,kind:2,prize:0,symbols:[0,1,0],mask:'0'.repeat(231),complete:false,received:false,claimed:false }
+    ], deliveries: [{ type:'ticket',kind:2,ticketId:3,opened:true },{ type:'packet',opened:false }] };
+  storage.setItem(SLOT_PREFIX + 1,JSON.stringify({version:4,run:phase4}));
+  const restored=store.read(1);
+  assert.deepEqual(restored.tickets.map(ticket=>ticket.id),[1,3]);
+  assert.equal(restored.tickets[0].prize,250);
+  assert.match(restored.tickets[0].mask,/^7/);
+  assert.equal(winningSymbol(restored.tickets[0].symbols),3);
+  assert.equal(winningSymbol(restored.tickets[1].symbols),null);
+  assert.deepEqual(restored.deliveries,[{type:'packet',opened:false}]);
+  store.write(1,restored);
+  assert.deepEqual(store.read(1),restored);
+  assert.equal(restored.balance,500_000n);
+});
+
+test('market pauses with the run, serializes deterministic history, and settles only once', () => {
+  const cash=toMicros(1_000);
+  const credit=(run,value,profit)=>{run.balance+=value;run.lifetime+=profit;};
+  const run={...newRun(),balance:cash,lifetime:cash};
+  assert.equal(parseStake('123.40'),12_340n);
+  assert.equal(parseStake('1.025'),null);
+  assert.equal(buyPosition(run,0,0n),false);
+  assert.equal(buyPosition(run,0,1_001n),false);
+  assert.equal(buyPosition(run,0,300n,()=>8122),true);
+  assert.equal(buyPosition(run,1,100n),false);
+  assert.equal(run.balance,toMicros(700));
+  assert.equal(run.position.multiplier,PAR);
+  assert.equal(sellPosition(run,credit),true);
+  assert.equal(run.balance,cash);
+  assert.equal(sellPosition(run,credit),false);
+
+  const store=saveStore(fakeStorage());
+  const seen=new Set();
+  for(let seed=100;seed<1100;seed++){
+    const model={...newRun(),balance:cash,lifetime:cash};
+    buyPosition(model,1,300n,()=>Math.imul(seed,2654435761));
+    advance(model,710.5);
+    if (!model.position) continue;
+    const direction=Math.sign(model.position.multiplier-PAR);
+    if (!direction || seen.has(direction)) continue;
+    seen.add(direction);
+    const settlement = structuredClone(model);
+    const proceeds = positionValue(settlement.position);
+    assert.equal(sellPosition(settlement,credit),true);
+    assert.equal(settlement.balance,toMicros(700)+proceeds);
+    assert.equal(settlement.balance>cash,direction>0);
+    store.write(1,model);
+    const loaded=store.read(1);
+    assert.deepEqual(loaded,model);
+    advance(model,1200);
+    advance(loaded,1200);
+    assert.deepEqual(loaded,model);
+    if (loaded.position) {
+      const value=positionValue(loaded.position);
+      assert.equal(sellPosition(loaded,credit),true);
+      assert.equal(loaded.balance,toMicros(700)+value);
+      assert.equal(sellPosition(loaded,credit),false);
+    }
+    if(seen.size===2) break;
+  }
+  assert.deepEqual([...seen].sort(),[-1,1]);
+  assert.equal(buyPosition(run,3,300n,()=>1),true);
+  advance(run,MARKET_TICK);
+  assert.equal(run.marketResult.type,'crash');
+  assert.equal(run.marketResult.value,0n);
+  assert.equal(run.balance,toMicros(700));
+  assert.equal(sellPosition(run,credit),false);
+  store.write(1,run);
+  assert.deepEqual(store.read(1),run);
+  run.days=0;
+  advance(run,MARKET_TICK);
+  assert.equal(buyPosition(run,0,1n),false);
+});
+
+test('20,000 deterministic market simulations include losses, gains and risk-scaled crashes', () => {
+  const ranges=[];
+  for (const [index,company] of COMPANIES.entries()){
+    let crashes=0,gains=0,losses=0,cashouts=0,total=0,movement=0,firstTotal=0,strategyTotal=0;
+    for(let seed=1;seed<=5000;seed++){
+      const run={...newRun(),balance:10000n,lifetime:10000n};
+      buyPosition(run,index,1n,()=>Math.imul(seed,2654435761));
+      let firstExit;
+      for(let tick=0;tick<90 && run.position;tick++){
+        const previous=run.position.multiplier;
+        advanceMarket(run,MARKET_TICK);
+        const multiplier=run.position?.multiplier ?? 0;
+        if (!tick) firstTotal+=multiplier;
+        if (firstExit===undefined && (multiplier>=10300 || multiplier<=9700)) firstExit=multiplier;
+        if (run.position) movement+=Math.abs(multiplier-previous);
+      }
+      const value=run.position?.multiplier ?? 0;
+      strategyTotal+=firstExit ?? value;
+      crashes+=Number(!value);
+      gains+=Number(value>PAR);
+      losses+=Number(value>0 && value<PAR);
+      cashouts+=Number(value>0);
+      total+=value;
+    }
+    ranges.push({crashes,step:movement/cashouts});
+    assert.ok(crashes>0 && gains>0 && losses>0);
+    assert.ok([total,firstTotal,strategyTotal].every(value=>value/5000/PAR<1));
+    console.log(`${company.ticker} 90-tick hold: ${(total/5000/PAR*100).toFixed(2)}% mean value, ${(crashes/50).toFixed(2)}% crash`);
+  }
+  assert.ok(ranges.every((current,index)=>!index || current.crashes>ranges[index-1].crashes && current.step>ranges[index-1].step));
 });
 
 test('the industrial press has visibly distinct drawing layers at every level', async () => {
