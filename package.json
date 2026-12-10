@@ -1,0 +1,14 @@
+{
+  "name": "project-1000",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000 --strictPort",
+    "build": "vite build",
+    "test": "node --test test/*.test.js",
+    "test:browser": "node test/browser.js"
+  },
+  "dependencies": { "phaser": "3.90.0" },
+  "devDependencies": { "vite": "7.3.1", "playwright-core": "^1.58.0" }
+}

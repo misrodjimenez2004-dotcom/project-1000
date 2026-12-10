@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0c0c">
+  <meta name="description" content="Project 1000, an atmospheric pixel-art strategy game.">
+  <title>Project 1000</title>
+</head>
+<body>
+  <div class="shell" id="app" data-view="menu">
+    <header class="masthead">
+      <div class="wordmark"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> PROJECT <strong>1000</strong></div>
+      <button type="button" id="save-exit" class="control" hidden>Save &amp; Exit <span aria-hidden="true">↗</span></button>
+    </header>
+    <main>
+      <section class="stage" aria-label="The room">
+        <div id="room"></div>
+        <button id="room-button" type="button" aria-label="Red button" hidden></button>
+        <span class="stage-corner" aria-hidden="true"></span>
+      </section>
+      <section id="menu" class="menu" aria-labelledby="title">
+        <h1 id="title">PROJECT<span>1000</span></h1>
+        <div class="slot-heading"><h2>Save slots</h2></div>
+        <div id="slots"></div>
+      </section>
+      <section id="ending" class="ending" aria-labelledby="ending-title" hidden>
+        <span class="ending-zero" aria-hidden="true">0000</span>
+        <h2 id="ending-title">Game over</h2>
+        <button type="button" class="control" id="return-menu">Return to menu ↗</button>
+      </section>
+    </main>
+    <p id="save-error" role="status" hidden></p>
+    <footer>Local saves</footer>
+  </div>
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2>Delete save?</h2>
+      <p id="confirm-copy"></p>
+      <div class="dialog-actions"><button class="control" value="cancel" autofocus>Cancel</button><button class="control danger" value="delete">Delete save</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
