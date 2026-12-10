@@ -26,8 +26,13 @@ Run `npm test` for run state and storage tests. With the dev server running, run
 
 Saves belong to the current browser profile and site origin. Clearing site data removes them.
 
-## Cloudflare Pages
+## Cloudflare Workers
 
-Connect this repository to a Pages project and select `main` as the production branch. Use the repository root, the build command `npm run build`, and the build output directory `dist`. Pages installs dependencies from the lockfile and uses Node.js 22 from `.node-version`.
+Connect this repository to Workers Builds with `main` as the production branch and the repository root as the build directory. Workers Static Assets serves the Vite output from `dist/`.
 
-For a manual Pages deployment, run `npm ci` and `npm run build`, then run `npx wrangler pages deploy dist` from the repository root with an authenticated Cloudflare account. The Pages project name in `wrangler.jsonc` is `project-1000`.
+| Workers Builds setting | Command |
+| --- | --- |
+| Build command | `npm run build` |
+| Deploy command | `npx wrangler deploy` |
+
+To deploy locally from an authenticated Cloudflare account, run `npm ci`, `npm run build`, and `npx wrangler deploy`. To validate the deployment without publishing, run `npx wrangler deploy --dry-run` after building.
