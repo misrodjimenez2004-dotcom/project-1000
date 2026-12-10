@@ -21,9 +21,10 @@ To check service-worker installation, offline loading, and update behavior, buil
 
 ## Code layout
 
-- `src/run.js` owns the run state, integer currency, and elapsed time calculations.
+- `src/run.js` owns the run state, microdollar accounting, fractional income carry, and elapsed time calculations.
 - `src/storage.js` owns the versioned local save format, migration, and independent slots.
-- `src/shop.js` defines purchases and progression. `src/shop-view.js` renders the catalog and purchased document.
+- `src/shop.js` defines the product catalog, paid delivery queue, and installation. `src/business.js` defines business levels, costs, income, and lifetime-earnings unlocks.
+- `src/phone.js` renders the phone and its app registry. `src/sprites.js` draws the original app, product, parcel, and business sprites. `src/packet-view.js` renders the purchased document.
 - `src/main.js` coordinates the menu, lifecycle, active run, and autosaving.
 - `src/room.js`, `src/art.js`, and `src/audio.js` handle the room, displays, button animation, and sound.
 

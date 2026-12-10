@@ -1,81 +1,112 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, DAY_MS, money, newRun, playtime, press } from '../src/run.js';
-import { UPGRADES, buyPacket, buyUpgrade } from '../src/shop.js';
-import { saveStore } from '../src/storage.js';
+import { advance, balanceCents, DAY_MS, money, newRun, playtime, press } from '../src/run.js';
+import { saveStore, SLOT_PREFIX } from '../src/storage.js';
+import { UPGRADES, placeOrder, openDelivery, collectDelivery } from '../src/shop.js';
+import {
+  BUSINESSES, buyBusiness, costAt, incomeAt, MAX_BUSINESS_LEVEL, MICRO_PER_CENT, RATE_SCALE
+} from '../src/business.js';
 
-test('the button costs one day and adds exactly one cent per press', () => {
-  const run = newRun();
-  for (let count = 0; count < 100; count++) press(run);
-  assert.equal(run.days, 900);
-  assert.equal(run.cents, 100);
-  assert.equal(money(run.cents), '$1.00');
-  for (let count = 0; count < 1000; count++) press(run);
-  assert.equal(run.days, 0);
-  assert.equal(run.cents, 1000);
-});
-
-test('countdown carries partial days and stops accumulating playtime at zero', () => {
-  const run = { ...newRun(), days: 2 };
-  advance(run, 59_450);
-  assert.equal(run.days, 2);
-  press(run);
-  assert.equal(run.remainder, 59_450);
-  advance(run, 549);
-  assert.equal(run.days, 1);
-  advance(run, 5000);
-  assert.deepEqual(run, { ...newRun(), cents: 1, days: 0, playMs: DAY_MS });
-  assert.equal(playtime(run.playMs), '00:01:00');
-});
-
-test('slot storage preserves fractional timing and deletes one slot at a time', () => {
+function fakeStorage() {
   const data = new Map();
-  const store = saveStore({
+  return {
     getItem: key => data.get(key) ?? null,
     setItem: (key, value) => data.set(key, value),
     removeItem: key => data.delete(key)
-  });
-  assert.equal(store.read(1), null);
-  const first = newRun();
-  advance(first, 5234.25);
-  press(first);
-  store.write(1, first);
-  store.write(2, newRun());
-  assert.deepEqual(store.read(1), first);
-  assert.deepEqual(store.read(2), newRun());
+  };
+}
+
+test('presses add the installed payout and remove one day', () => {
+  const run = newRun();
+  for (let count = 0; count < 100; count++) press(run);
+  assert.equal(run.days, 900);
+  assert.equal(money(balanceCents(run)), '$1.00');
+  for (let count = 0; count < 1000; count++) press(run);
+  assert.equal(run.days, 0);
+  assert.equal(run.balance, 10_000_000);
+  assert.equal(run.lifetime, run.balance);
+});
+
+test('countdown carries partial days and active earnings stop exactly at zero', () => {
+  const run = { ...newRun(), days: 2 };
+  run.businessLevels[0] = 1;
+  advance(run, 59_450);
+  press(run);
+  assert.equal(run.days, 1);
+  assert.equal(run.remainder, 59_450);
+  advance(run, 5000);
+  assert.equal(run.days, 0);
+  assert.equal(run.remainder, 0);
+  assert.equal(run.balance, 70_000);
+  assert.equal(playtime(run.playMs), '00:01:00');
+  advance(run, DAY_MS);
+  assert.equal(run.balance, 70_000);
+  assert.equal(placeOrder(run, 'packet'), false);
+  assert.equal(buyBusiness(run, 0, 1), false);
+});
+
+test('Phase 1 and Phase 2 slots migrate, preserving installed upgrades and ownership', () => {
+  const legacy = { cents: 87, days: 789, remainder: 12_345.5, playMs: 312_345.5 };
+  const storage = fakeStorage();
+  const store = saveStore(storage);
+  storage.setItem(SLOT_PREFIX + 1, JSON.stringify({ version: 1, run: legacy }));
+  storage.setItem(SLOT_PREFIX + 2, JSON.stringify({ version: 2, run: { ...legacy, upgradeLevel: 2, payout: 5, packetOwned: true } }));
+  const first = store.read(1);
+  const second = store.read(2);
+  assert.equal(first.balance, 870_000);
+  assert.equal(first.lifetime, first.balance);
+  assert.equal(first.days, legacy.days);
+  assert.equal(first.playMs, legacy.playMs);
+  assert.equal(first.remainder, legacy.remainder);
+  assert.equal(first.payout, 1);
+  assert.equal(second.balance, first.balance);
+  assert.equal(second.lifetime, 1_570_000);
+  assert.equal(second.payout, 5);
+  assert.equal(second.packetOwned, true);
+  assert.equal(second.upgradeLevel, 2);
+  assert.deepEqual(second.deliveries, []);
+  assert.equal(store.read(3), null);
+  store.write(2, second);
+  assert.equal(JSON.parse(storage.getItem(SLOT_PREFIX + 2)).version, 3);
   store.remove(1);
   assert.equal(store.read(1), null);
-  assert.deepEqual(store.read(2), newRun());
-  data.set('project1000:v1:slot:3', '{');
-  assert.throws(() => store.read(3));
+  assert.deepEqual(store.read(2), second);
 });
 
-test('Phase 1 saves migrate without changing balance or elapsed time', () => {
-  const legacy = { cents: 87, days: 789, remainder: 12_345.5, playMs: 312_345.5 };
-  const store = saveStore({ getItem: () => JSON.stringify({ version: 1, run: legacy }) });
-  assert.deepEqual(store.read(1), { ...newRun(), ...legacy });
+test('paid deliveries survive reload in order, including opened packages', () => {
+  const storage = fakeStorage();
+  const store = saveStore(storage);
+  let run = { ...newRun(), balance: 200_000, lifetime: 200_000 };
+  assert.equal(placeOrder(run, 'packet'), true);
+  assert.equal(placeOrder(run, 'packet'), false);
+  assert.equal(placeOrder(run, 'upgrade', 1), false);
+  assert.equal(placeOrder(run, 'upgrade', 0), true);
+  assert.equal(placeOrder(run, 'upgrade', 0), false);
+  assert.equal(run.balance, 0);
+  assert.equal(run.packetOwned, false);
+  assert.equal(run.payout, 1);
+  assert.equal(collectDelivery(run), false);
+  store.write(1, run);
+  run = store.read(1);
+  assert.deepEqual(run.deliveries, [{ type: 'packet', opened: false }, { type: 'upgrade', level: 0, opened: false }]);
+  assert.equal(openDelivery(run), true);
+  store.write(1, run);
+  run = store.read(1);
+  assert.equal(run.deliveries[0].opened, true);
+  assert.equal(openDelivery(run), false);
+  assert.equal(collectDelivery(run), true);
+  assert.equal(run.packetOwned, true);
+  assert.equal(placeOrder(run, 'packet'), false);
+  assert.equal(openDelivery(run), true);
+  assert.equal(collectDelivery(run), true);
+  assert.equal(run.payout, 2);
+  assert.equal(run.balance, 0);
+  assert.deepEqual(run.deliveries, []);
+  assert.equal(collectDelivery(run), false);
 });
 
-test('purchases require an active run and sufficient funds, and the packet is one-time', () => {
-  const run = { ...newRun(), cents: 9 };
-  const before = { ...run };
-  assert.equal(buyPacket(run), false);
-  assert.equal(buyUpgrade(run, 0), false);
-  assert.deepEqual(run, before);
-  run.cents = 20;
-  assert.equal(buyPacket(run), true);
-  assert.equal(run.cents, 10);
-  assert.equal(buyPacket(run), false);
-  assert.equal(run.cents, 10);
-  run.days = 0;
-  assert.equal(buyUpgrade(run, 0), false);
-  press(run);
-  assert.equal(run.cents, 10);
-  assert.equal(buyPacket({ ...newRun(), days: 0, cents: 10 }), false);
-});
-
-test('all twelve upgrades charge the exact price and replace the payout', () => {
-  const run = { ...newRun(), cents: 100_000_000 };
+test('all twelve sequential orders keep their prices and apply only on installation', () => {
+  const run = { ...newRun(), balance: 1_000_000_000_000 };
   const ladder = [
     [10, 2], [50, 5], [200, 12], [1_000, 35], [3_500, 100], [10_000, 300],
     [35_000, 1_000], [120_000, 3_500], [500_000, 15_000], [2_000_000, 65_000],
@@ -83,16 +114,54 @@ test('all twelve upgrades charge the exact price and replace the payout', () => 
   ];
   assert.deepEqual(UPGRADES.map(({ price, payout }) => [price, payout]), ladder);
   for (const [level, [price, payout]] of ladder.entries()) {
-    const { cents, days } = run;
-    assert.equal(buyUpgrade(run, level + 1), false);
-    assert.equal(buyUpgrade(run, level), true);
-    assert.equal(buyUpgrade(run, level), false);
-    assert.equal(run.cents, cents - price);
+    const before = run.balance;
+    const installed = run.payout;
+    assert.equal(placeOrder(run, 'upgrade', level), true);
+    assert.equal(run.balance, before - price * MICRO_PER_CENT);
+    assert.equal(run.payout, installed);
+    assert.equal(openDelivery(run), true);
+    assert.equal(run.payout, installed);
+    assert.equal(collectDelivery(run), true);
     assert.equal(run.payout, payout);
-    assert.equal(run.days, days);
-    press(run);
-    assert.equal(run.cents, cents - price + payout);
-    assert.equal(run.days, days - 1);
   }
-  assert.equal(buyUpgrade(run, UPGRADES.length), false);
+  assert.equal(placeOrder(run, 'upgrade', 12), false);
+});
+
+test('business reveal is based on lifetime earnings and spending does not hide an app listing', () => {
+  const run = newRun();
+  for (let i = 0; i < 250; i++) press(run);
+  assert.deepEqual(run.businessUnlocked, [true, true, false, false, false, false, false, false]);
+  assert.equal(buyBusiness(run, 1, 0), false);
+  assert.equal(buyBusiness(run, 0, 0), true);
+  assert.equal(run.balance, 1_500_000);
+  assert.equal(run.lifetime, 2_500_000);
+  assert.equal(run.businessUnlocked[1], true);
+  assert.equal(costAt(BUSINESSES[0], 1), 180);
+  assert.equal(costAt(BUSINESSES[0], 3), 583);
+  assert.equal(incomeAt(BUSINESSES[0], 2), 1500 * RATE_SCALE);
+  assert.equal(buyBusiness(run, 0, 1), false);
+  run.balance += 1_000_000_000_000_000;
+  for (let level = 1; level < MAX_BUSINESS_LEVEL; level++) assert.equal(buyBusiness(run, 0, level), true);
+  assert.equal(buyBusiness(run, 0, MAX_BUSINESS_LEVEL), false);
+});
+
+test('fixed-point passive accrual preserves fractional income and is independent of frame partitioning', () => {
+  const initial = newRun();
+  initial.businessLevels[0] = 1;
+  const chunked = structuredClone(initial);
+  advance(initial, 8_001.251);
+  for (let i = 0; i < 8001; i++) advance(chunked, 1);
+  advance(chunked, .251);
+  assert.deepEqual(chunked, initial);
+  assert.equal(initial.balance, 8_001);
+  assert.equal(balanceCents(initial), 0);
+  assert.ok(initial.incomeRemainder > 0);
+  const store = saveStore(fakeStorage());
+  store.write(1, initial);
+  const restored = store.read(1);
+  advance(restored, 1_998.749);
+  assert.equal(restored.balance, 10_000);
+  assert.equal(restored.incomeRemainder, 0);
+  assert.equal(restored.lifetime, 10_000);
+  assert.equal(restored.days, 1000);
 });

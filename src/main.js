@@ -1,25 +1,32 @@
 import './style.css';
-import { advance, money, newRun, playtime, press, SAVE_MS } from './run.js';
+import { advance, balanceCents, money, newRun, playtime, press, SAVE_MS } from './run.js';
 import { saveStore, SLOT_COUNT, SLOT_PREFIX } from './storage.js';
-import { mechanicalClick } from './audio.js';
+import { mechanicalClick, packageSound } from './audio.js';
 import { createRoom } from './room.js';
-import { buyPacket, buyUpgrade } from './shop.js';
-import { populatePacket, renderShop } from './shop-view.js';
+import { collectDelivery, deliveryProduct, openDelivery, placeOrder } from './shop.js';
+import { buyBusiness } from './business.js';
+import { populatePacket } from './packet-view.js';
+import { createPhone } from './phone.js';
+import { spriteImage } from './sprites.js';
 
 const app = document.querySelector('#app');
 const slots = document.querySelector('#slots');
 const menu = document.querySelector('#menu');
 const ending = document.querySelector('#ending');
 const settings = document.querySelector('#settings');
-const shop = document.querySelector('#shop');
+const phoneDialog = document.querySelector('#phone');
+const delivery = document.querySelector('#delivery');
+const deliveryButton = document.querySelector('#delivery-button');
+const collectButton = document.querySelector('#parcel-collect');
+const parcelVisual = delivery.querySelector('.parcel-visual');
+const parcelStatus = document.querySelector('#parcel-status');
 const packet = document.querySelector('#packet');
 const settingsButton = document.querySelector('#settings-button');
-const shopButton = document.querySelector('#shop-button');
+const phoneButton = document.querySelector('#phone-button');
 const packetButton = document.querySelector('#packet-button');
 const settingsStatus = document.querySelector('#settings-status');
-const shopStatus = document.querySelector('#shop-status');
 
-const dialogs = [settings, shop, packet];
+const dialogs = [settings, phoneDialog, delivery, packet];
 const button = document.querySelector('#room-button');
 const error = document.querySelector('#save-error');
 const confirm = document.querySelector('#confirm');
@@ -32,6 +39,28 @@ let previousTime = null;
 let lastSavedPlaytime = 0;
 let pendingDeletion;
 let suspended = false;
+let phoneLifted = false;
+
+const phone = createPhone(phoneDialog, phoneButton, {
+  getRun: () => active?.run,
+  lift(lifted) {
+    phoneLifted = lifted;
+    if (active) updateDisplay();
+  },
+  order(type, level) {
+    if (transact(run => placeOrder(run, type, level), phone.message)) {
+      packageSound('thud');
+      phone.refresh(active.run, true);
+      phone.message('Order confirmed · Delivered', true);
+    }
+  },
+  business(index, level) {
+    if (transact(run => buyBusiness(run, index, level), phone.message)) {
+      phone.refresh(active.run, true);
+      phone.message(level ? 'Business upgraded' : 'Business purchased');
+    }
+  }
+});
 
 function showError(message = '') {
   error.textContent = message;
@@ -43,13 +72,17 @@ function view(name) {
   menu.hidden = name !== 'menu';
   ending.hidden = name !== 'ending';
   const playing = name === 'play';
-  if (!playing) dialogs.forEach(dialog => { if (dialog.open) dialog.close(); });
+  if (!playing) {
+    phone.forceClose();
+    dialogs.forEach(dialog => { if (dialog.open) dialog.close(); });
+  }
   settingsButton.hidden = !playing;
   button.hidden = !playing || !room;
-  shopButton.hidden = button.hidden;
+  phoneButton.hidden = button.hidden;
+  deliveryButton.hidden = button.hidden || !active?.run.deliveries.length;
   packetButton.hidden = button.hidden || !active?.run.packetOwned;
   document.querySelector('#room').setAttribute('aria-label', name === 'play' ?
-    `${active.run.days} days, ${money(active.run.cents)}` : 'Chamber');
+    `${active.run.days} days, ${money(balanceCents(active.run))}` : 'Chamber');
 }
 
 function store() {
@@ -82,7 +115,7 @@ function renderSlots() {
     }
     card.dataset.occupied = String(Boolean(run) || unreadable);
     meta.textContent = unreadable ? 'Save unavailable' :
-      run ? `${money(run.cents)} · ${run.days.toLocaleString('en-US')} days · ${playtime(run.playMs)}` : 'Empty';
+      run ? `${money(balanceCents(run))} · ${run.days.toLocaleString('en-US')} days · ${playtime(run.playMs)}` : 'Empty';
     card.append(heading, meta);
     const actions = document.createElement('div');
     actions.className = 'slot-actions';
@@ -102,10 +135,10 @@ function renderSlots() {
   }
 }
 
-function save() {
+function save(run = active.run) {
   try {
-    store().write(active.slot, active.run);
-    lastSavedPlaytime = active.run.playMs;
+    store().write(active.slot, run);
+    lastSavedPlaytime = run.playMs;
     showError();
     return true;
   } catch {
@@ -115,10 +148,15 @@ function save() {
 }
 
 function updateDisplay() {
-  const { days, cents, upgradeLevel, packetOwned } = active.run;
-  room?.show(days, cents, upgradeLevel, packetOwned);
-  packetButton.hidden = app.dataset.view !== 'play' || !room || !packetOwned;
+  const { days, upgradeLevel, packetOwned, deliveries } = active.run;
+  const cents = balanceCents(active.run);
+  room?.show(days, cents, upgradeLevel, packetOwned, deliveries, phoneLifted);
+  const playing = app.dataset.view === 'play' && room;
+  packetButton.hidden = !playing || !packetOwned;
+  deliveryButton.hidden = !playing || !deliveries.length;
+  deliveryButton.setAttribute('aria-label', deliveries.length > 1 ? 'Packages' : 'Package');
   document.querySelector('#room').setAttribute('aria-label', `${days} days, ${money(cents)}`);
+  phone.refresh(active.run);
 }
 
 function openSlot(slot) {
@@ -166,8 +204,9 @@ function sample() {
   // Browser suspension can leave a long frame gap without a lifecycle event.
   if (elapsed < 0 || elapsed > 1000) return;
   const days = active.run.days;
+  const cents = balanceCents(active.run);
   advance(active.run, elapsed);
-  if (active.run.days !== days) updateDisplay();
+  if (active.run.days !== days || balanceCents(active.run) !== cents) updateDisplay();
   if (!active.run.days) finish();
   else if (active.run.days !== days || active.run.playMs - lastSavedPlaytime >= SAVE_MS) {
     if (!save()) lastSavedPlaytime = active.run.playMs;
@@ -200,8 +239,8 @@ function goToMenu() {
   stopClock();
   active = null;
   room?.resetButton();
-  room?.show(1000, 0);
   view('menu');
+  room?.show(1000, 0);
   renderSlots();
   slots.querySelector('button')?.focus();
 }
@@ -229,48 +268,88 @@ function notice(element, message = '') {
 
 function openPacket() {
   if (!checkTime() || !active.run.packetOwned || packet.open) return;
-  if (shop.open) shop.close();
   populatePacket(packet);
   packet.showModal();
 }
 
-function purchase(operation, expectedLevel) {
-  if (!checkTime() || !operation(active.run, expectedLevel)) return;
-  const saved = save();
+function transact(operation, reportError) {
+  if (!checkTime()) return false;
+  const run = structuredClone(active.run);
+  if (!operation(run)) return false;
+  if (!save(run)) {
+    reportError(error.textContent);
+    return false;
+  }
+  active.run = run;
   updateDisplay();
-  refreshShop();
-  shop.querySelector('[aria-pressed="true"]')?.focus();
-  notice(shopStatus, saved ? 'Purchased' : error.textContent);
+  return true;
 }
 
-function refreshShop() {
-  renderShop(shop, active.run, {
-    read: openPacket,
-    buyPacket: () => purchase(buyPacket),
-    buyUpgrade: level => purchase(buyUpgrade, level)
-  });
+function showParcel(opening) {
+  const order = active.run.deliveries[0];
+  const item = deliveryProduct(order);
+  delivery.querySelector('#delivery-title').textContent = item.name;
+  notice(parcelStatus);
+  collectButton.textContent = order.type === 'upgrade' ? 'Install upgrade' : 'Collect packet';
+  collectButton.disabled = opening;
+  const opened = spriteImage('parcel:4', 'parcel-box');
+  const product = spriteImage(item.art, 'parcel-product');
+  parcelVisual.replaceChildren(opened, product);
+  delivery.showModal();
+
+  if (!opening) return;
+  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 360;
+  opened.animate([{ opacity: 0 }, { opacity: 0 }], { duration });
+  const frames = [];
+  for (let index = 0; index < 4; index++) {
+    const image = spriteImage('parcel:' + index, 'parcel-box parcel-frame');
+    frames.push(image);
+    parcelVisual.append(image);
+    image.animate([{ opacity: 1 }, { opacity: 1 }], {
+      delay: index * duration / 4, duration: duration / 4
+    });
+  }
+  // Once the flaps are open, bring the purchased sprite up from the box.
+  product.animate([{ opacity: 0, transform: 'translate(-50%,20%) scale(.58)' },
+    { opacity: 1, transform: 'translate(-50%,-34%) scale(1)' }], {
+    delay: duration, duration: 150, fill: 'both', easing: 'ease-out'
+  }).finished.then(() => {
+    if (delivery.open && parcelVisual.contains(product)) {
+      collectButton.disabled = false;
+      collectButton.focus();
+    }
+    frames.forEach(frame => frame.remove());
+  }).catch(() => {});
 }
+
+deliveryButton.addEventListener('click', () => {
+  if (!checkTime() || delivery.open || !active.run.deliveries.length) return;
+  if (active.run.deliveries[0].opened) {
+    showParcel(false);
+  } else if (transact(openDelivery, message => notice(parcelStatus, message))) {
+    packageSound('open');
+    showParcel(true);
+  }
+});
+collectButton.addEventListener('click', () => {
+  if (collectButton.disabled || !delivery.open) return;
+  if (transact(collectDelivery, message => notice(parcelStatus, message))) {
+    delivery.close();
+    if (!deliveryButton.hidden) deliveryButton.focus();
+    else if (!packetButton.hidden) packetButton.focus();
+    else phoneButton.focus();
+  }
+});
 
 settingsButton.addEventListener('click', () => {
   if (!checkTime() || settings.open) return;
   notice(settingsStatus);
   settings.showModal();
 });
-shopButton.addEventListener('click', () => {
-  if (!checkTime() || shop.open) return;
-  shop.dataset.category = 'information';
-  notice(shopStatus);
-  refreshShop();
-  shop.showModal();
+phoneButton.addEventListener('click', () => {
+  if (checkTime()) phone.open();
 });
 packetButton.addEventListener('click', openPacket);
-
-shop.querySelectorAll('[data-category]').forEach(tab => tab.addEventListener('click', () => {
-  if (!checkTime()) return;
-  shop.dataset.category = tab.dataset.category;
-  notice(shopStatus);
-  refreshShop();
-}));
 dialogs.forEach(dialog => dialog.addEventListener('click', event => {
   if (event.target.closest('[data-close]')) dialog.close();
 }));

@@ -28,3 +28,30 @@ export function mechanicalClick() {
     // Button input remains available on platforms without Web Audio.
   }
 }
+
+export function packageSound(kind) {
+  try {
+    context ??= new AudioContext();
+    if (context.state === 'suspended') void context.resume().catch(() => {});
+    const opening = kind === 'open';
+    const duration = opening ? .24 : .18;
+    const buffer = context.createBuffer(1, Math.round(context.sampleRate * duration), context.sampleRate);
+    const samples = buffer.getChannelData(0);
+    let paper = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / context.sampleRate;
+      const noise = Math.random() * 2 - 1;
+      paper = paper * .76 + noise * .24;
+      const envelope = opening ? Math.sin(Math.PI * t / duration) ** 2 : Math.exp(-t * 52);
+      const pitch = opening ? 175 : 84;
+      const texture = opening ? (noise - paper) * (.5 + .5 * Math.sin(t * 640) ** 2) : paper;
+      samples[i] = envelope * (texture * .42 + Math.sin(Math.PI * 2 * pitch * t) * (opening ? .035 : .38));
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.start(context.currentTime + (opening ? 0 : .11));
+  } catch {
+    // Audio availability does not affect the order or parcel state.
+  }
+}

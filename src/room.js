@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import { drawButton, drawDeskProps, drawDigits, drawRoom, drawRoomExtensions, WIDTH, HEIGHT } from './art.js';
 import { money } from './run.js';
+import { sprite } from './sprites.js';
+import { deliveryProduct } from './shop.js';
 
 export function createRoom(parent, ready) {
   const extensions = drawRoomExtensions();
@@ -29,12 +31,20 @@ export function createRoom(parent, ready) {
       ready(this);
     }
 
-    show(days, cents, level = 0, packet = false) {
-      if (this.level !== level || this.packet !== packet) {
+    show(days, cents, level = 0, packet = false, deliveries = [], phoneLifted = false) {
+      const parcelState = deliveries.map(delivery => `${delivery.type}:${delivery.level}:${delivery.opened}`).join('|');
+      if (this.level !== level || this.packet !== packet || this.parcelState !== parcelState || this.phoneLifted !== phoneLifted) {
         this.level = level;
         this.packet = packet;
+        this.parcelState = parcelState;
+        this.phoneLifted = phoneLifted;
         this.props.context.clearRect(0, 0, WIDTH, HEIGHT);
-        drawDeskProps(this.props.context, level, packet);
+        drawDeskProps(this.props.context, level, packet, deliveries, (ctx, x, y, width, height, delivery) => {
+          ctx.drawImage(sprite(delivery.opened ? 'parcel:4' : 'parcel:0'), x, y, width, height);
+          if (delivery.opened) {
+            ctx.drawImage(sprite(deliveryProduct(delivery).art), x + 14, y - 1, 28, 21);
+          }
+        }, phoneLifted);
         this.props.refresh();
       }
       if (days === this.days && cents === this.cents) return;

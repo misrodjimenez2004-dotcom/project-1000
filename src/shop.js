@@ -1,37 +1,65 @@
+import { MICRO_PER_CENT } from './business.js';
+
 export const PACKET_PRICE = 10;
 export const START_PAYOUT = 1;
 
 export const UPGRADES = [
-  { name: 'Copper Wiring', price: 10, payout: 2 },
-  { name: 'Improved Contact', price: 50, payout: 5 },
-  { name: 'Reinforced Circuit', price: 200, payout: 12 },
-  { name: 'Power Amplifier', price: 1_000, payout: 35 },
-  { name: 'Silver Circuit', price: 3_500, payout: 100 },
-  { name: 'Voltage Booster', price: 10_000, payout: 300 },
-  { name: 'Gold Circuit', price: 35_000, payout: 1_000 },
-  { name: 'Industrial Amplifier', price: 120_000, payout: 3_500 },
-  { name: 'Superconductor', price: 500_000, payout: 15_000 },
-  { name: 'Quantum Circuit', price: 2_000_000, payout: 65_000 },
-  { name: 'Nuclear Cell', price: 10_000_000, payout: 300_000 },
-  { name: 'Ultimate Button', price: 50_000_000, payout: 1_500_000 }
+  { name: 'Copper Wiring', price: 10, payout: 2, art: 'wire', description: 'Braided copper leads with insulated terminals.' },
+  { name: 'Improved Contact', price: 50, payout: 5, art: 'contact', description: 'A spring-loaded contact with a clean strike.' },
+  { name: 'Reinforced Circuit', price: 200, payout: 12, art: 'reinforced', description: 'A braced board with thicker conductive traces.' },
+  { name: 'Power Amplifier', price: 1_000, payout: 35, art: 'amplifier', description: 'A heat-sink amplifier for a stronger pulse.' },
+  { name: 'Silver Circuit', price: 3_500, payout: 100, art: 'silver', description: 'A silver-plated board with low-resistance traces.' },
+  { name: 'Voltage Booster', price: 10_000, payout: 300, art: 'booster', description: 'A twin-coil module that steps up voltage.' },
+  { name: 'Gold Circuit', price: 35_000, payout: 1_000, art: 'gold', description: 'Gold contacts on a high-grade control board.' },
+  { name: 'Industrial Amplifier', price: 120_000, payout: 3_500, art: 'industrial', description: 'A rugged amplifier built for continuous service.' },
+  { name: 'Superconductor', price: 500_000, payout: 15_000, art: 'conductor', description: 'A sealed superconducting loop in a cooled housing.' },
+  { name: 'Quantum Circuit', price: 2_000_000, payout: 65_000, art: 'quantum', description: 'A suspended core on an isolated circuit board.' },
+  { name: 'Nuclear Cell', price: 10_000_000, payout: 300_000, art: 'cell', description: 'A sealed high-density power cell.' },
+  { name: 'Ultimate Button', price: 50_000_000, payout: 1_500_000, art: 'ultimate', description: 'An integrated control module with precision contacts.' }
 ];
 
 export function payoutAt(level) {
   return level === 0 ? START_PAYOUT : UPGRADES[level - 1]?.payout;
 }
 
-export function buyPacket(run) {
-  if (!run.days || run.packetOwned || run.cents < PACKET_PRICE) return false;
-  run.cents -= PACKET_PRICE;
-  run.packetOwned = true;
+export const PACKET = {
+  name: 'Information Packet', price: PACKET_PRICE, art: 'packet',
+  description: 'Everything you probably should have known before pressing that button.'
+};
+
+export function deliveryProduct(delivery) {
+  return delivery.type === 'packet' ? PACKET : UPGRADES[delivery.level];
+}
+
+export function placeOrder(run, type, expectedLevel) {
+  if (!run.days || run.deliveries.some(delivery => delivery.type === type)) return false;
+  if (type === 'packet' && run.packetOwned) return false;
+  if (type === 'upgrade' && run.upgradeLevel !== expectedLevel) return false;
+  if (type !== 'packet' && type !== 'upgrade') return false;
+  const delivery = type === 'packet' ? { type, opened: false } : { type, level: expectedLevel, opened: false };
+  const product = deliveryProduct(delivery);
+  if (!product || run.balance < product.price * MICRO_PER_CENT) return false;
+  run.balance -= product.price * MICRO_PER_CENT;
+  run.deliveries.push(delivery);
   return true;
 }
 
-export function buyUpgrade(run, expectedLevel) {
-  const upgrade = UPGRADES[run.upgradeLevel];
-  if (!run.days || run.upgradeLevel !== expectedLevel || !upgrade || run.cents < upgrade.price) return false;
-  run.cents -= upgrade.price;
-  run.upgradeLevel += 1;
-  run.payout = upgrade.payout;
+export function openDelivery(run) {
+  const delivery = run.deliveries[0];
+  if (!run.days || !delivery || delivery.opened) return false;
+  delivery.opened = true;
+  return true;
+}
+
+export function collectDelivery(run) {
+  const delivery = run.deliveries[0];
+  if (!run.days || !delivery?.opened) return false;
+  if (delivery.type === 'packet') {
+    run.packetOwned = true;
+  } else {
+    run.upgradeLevel += 1;
+    run.payout = UPGRADES[delivery.level].payout;
+  }
+  run.deliveries.shift();
   return true;
 }

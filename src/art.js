@@ -254,19 +254,30 @@ export function drawDigits(ctx, value, x, y, scale, color, ghost, width) {
   ctx.restore();
 }
 
-export function drawDeskProps(ctx, level, packetOwned) {
+export function drawDeskProps(ctx, level, packetOwned, deliveries, drawParcel, phoneLifted) {
   const { rect, poly, light, fastener } = painter(ctx);
 
-  poly([[328, 317], [341, 284], [378, 284], [384, 289], [393, 289], [412, 320], [331, 322]], '#201717');
-  poly([[331, 315], [343, 282], [376, 282], [381, 287], [392, 287], [406, 315]], '#756049');
-  poly([[334, 313], [344, 286], [390, 289], [402, 313]], '#50493b');
-  poly([[335, 314], [349, 293], [391, 293], [403, 315]], '#847151');
-  poly([[346, 308], [355, 297], [381, 297], [388, 308]], '#b2a17d');
-  rect(355, 301, 24, 1, '#514536');
-  rect(352, 304, 29, 1, '#514536');
-  rect(334, 316, 72, 2, '#3e3129');
-  fastener(343, 309);
-  fastener(394, 309);
+  if (!phoneLifted) {
+    // The screen lies on the desk and picks up the warm light from above.
+    poly([[328, 321], [342, 283], [376, 278], [407, 311], [400, 321], [338, 328]], '#211a1a');
+    poly([[331, 316], [344, 281], [374, 277], [404, 310], [397, 317], [339, 325]], '#473a39');
+    poly([[333, 314], [346, 282], [373, 279], [401, 310], [395, 315], [341, 322]], '#17181d');
+    poly([[340, 311], [350, 285], [372, 282], [394, 309], [345, 318]], '#314b4e');
+    poly([[344, 309], [352, 289], [372, 287], [388, 305], [347, 314]], '#23393d');
+    light(366, 302, 37, '#70b4a321');
+    poly([[349, 299], [354, 292], [360, 291], [358, 298]], '#ba864e');
+    poly([[360, 298], [363, 291], [369, 290], [371, 297]], '#66976a');
+    poly([[372, 297], [372, 291], [378, 297], [377, 300]], '#6291ad');
+    poly([[348, 312], [363, 309], [365, 311], [350, 314]], '#779b8a');
+    rect(351, 285, 6, 1, '#a1bb98');
+    rect(398, 315, 3, 2, '#837065');
+  }
+
+  if (deliveries.length) {
+    ctx.imageSmoothingEnabled = false;
+    if (deliveries.length > 1) drawParcel(ctx, 91, 244, 58, 45, deliveries[1]);
+    drawParcel(ctx, 105, 251, 58, 45, deliveries[0]);
+  }
 
   if (packetOwned) {
     poly([[69, 321], [87, 289], [138, 287], [154, 319]], '#261a17');

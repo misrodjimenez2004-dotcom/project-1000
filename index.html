@@ -22,7 +22,8 @@
         <div class="room-world">
           <div id="room" role="img"></div>
           <button id="room-button" class="room-hit" type="button" aria-label="Red button" hidden></button>
-          <button id="shop-button" class="room-hit" type="button" aria-label="Shop catalog" hidden></button>
+          <button id="phone-button" class="room-hit" type="button" aria-label="Smartphone" hidden></button>
+          <button id="delivery-button" class="room-hit" type="button" aria-label="Package" hidden></button>
           <button id="packet-button" class="room-hit" type="button" aria-label="Read Information Packet" hidden></button>
         </div>
         <button id="settings-button" type="button" aria-label="Settings" hidden><span aria-hidden="true"></span></button>
@@ -50,18 +51,27 @@
       </div>
       <p id="settings-status" role="status" hidden></p>
     </dialog>
-    <dialog id="shop" class="game-dialog" aria-labelledby="shop-title">
-      <header class="panel-heading">
-        <h2 id="shop-title">Shop</h2>
-        <button type="button" class="control close-panel" data-close aria-label="Close shop" autofocus>×</button>
-      </header>
-      <p id="shop-balance" class="shop-balance"></p>
-      <div class="shop-categories" role="group" aria-label="Shop categories">
-        <button type="button" class="control" data-category="information" aria-pressed="true">Information</button>
-        <button type="button" class="control" data-category="upgrade" aria-pressed="false">Button Upgrades</button>
+    <dialog id="phone" aria-label="Smartphone">
+      <div class="phone-body">
+        <div class="phone-screen">
+          <div class="phone-status-bar"><span id="phone-time">08:00</span><span class="phone-speaker" aria-hidden="true"></span><span class="phone-signal" aria-hidden="true"></span><span class="phone-battery" aria-hidden="true"></span></div>
+          <div id="phone-content" class="phone-content"></div>
+          <p id="phone-message" role="status" hidden></p>
+          <nav class="phone-nav" aria-label="Phone controls">
+            <button id="phone-down" type="button" aria-label="Put phone down" autofocus><span aria-hidden="true"></span></button>
+            <button id="phone-home" type="button" aria-label="Phone home"><span aria-hidden="true"></span></button>
+          </nav>
+        </div>
       </div>
-      <div id="shop-item" class="shop-item"></div>
-      <p id="shop-status" role="status" hidden></p>
+    </dialog>
+    <dialog id="delivery" class="game-dialog delivery" aria-labelledby="delivery-title">
+      <header class="panel-heading">
+        <h2 id="delivery-title">Package</h2>
+        <button type="button" class="control close-panel" data-close aria-label="Close package">×</button>
+      </header>
+      <div class="parcel-visual" aria-hidden="true"></div>
+      <button type="button" id="parcel-collect" class="control" autofocus></button>
+      <p id="parcel-status" role="status" hidden></p>
     </dialog>
     <dialog id="packet" class="game-dialog notice" aria-labelledby="notice-title"></dialog>
   </div>
